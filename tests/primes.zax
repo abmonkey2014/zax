@@ -1,0 +1,18 @@
+@F isprime 1 i i:n {
+  I < n 2 { R 0 }
+  L d 2
+  W <= * d d n {
+    I = % n d 0 { R 0 }
+    S d + d 1
+  }
+  R 1
+}
+
+@F main 0 i {
+  L n 2
+  W <= n 100 {
+    I C isprime(n) { P n }
+    S n + n 1
+  }
+  R 0
+}

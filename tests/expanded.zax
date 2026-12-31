@@ -1,0 +1,63 @@
+@G g_acc 100
+
+@F main 0 i {
+  ; Globals
+  S g_acc + g_acc 23
+  Ps "g_acc="
+  P g_acc
+
+  ; Counted for-loop F + break B + continue K
+  L sum 0
+  F i 0 10 {
+    I = % i 2 0 { K }
+    I = i 9 { B }
+    S sum + sum i
+  }
+  Ps "odd_sum_lt9="
+  P sum
+
+  ; Ternary ?, Mn, Mx, Ab, Cl, Pop, Clz, Ctz
+  Ps "tern="
+  P ? > 5 3 111 222
+  Ps "min="
+  P Mn 42 17
+  Ps "max="
+  P Mx 42 17
+  Ps "abs="
+  P Ab -99
+  Ps "clamp="
+  P Cl 150 0 100
+  Ps "pop="
+  P Pop 255
+  Ps "ctz="
+  P Ctz 8
+
+  ; Byte buffer Mb, Qb, Gb
+  L b Mb 4
+  Qb b 0 90
+  Qb b 1 65
+  Qb b 2 88
+  Qb b 3 33
+  F j 0 4 {
+    Pc Gb b j
+  }
+  Pn
+
+  ; Watchdog loop Wl catching infinite loop with E=3
+  H {
+    Wl 5 1 {
+      L x 1
+    }
+  } {
+    Ps "watchdog_err="
+    P E
+  }
+
+  ; Hardware clock Clk
+  L t0 Clk
+  L t1 Clk
+  Ps "clk_ok="
+  P >= t1 t0
+
+  R 0
+}

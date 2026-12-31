@@ -1,0 +1,9 @@
+@F add2 2 i i:x i:y {
+  R + x y
+}
+
+@F runner 0 i {
+  S count 10
+  L res C ad2(coumt
+  Ps "healed_res="
+  P res

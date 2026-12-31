@@ -1,0 +1,186 @@
+name: Build & Release ZAX
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-14
+          - arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build zaxc (macOS ${{ matrix.arch }} - 64-bit only)
+        run: |
+          make clean
+          make
+          file zaxc
+          ./zaxc tests/expanded.zax --jit --ai-diag || true
+      - name: Package .pkg and .tar.gz
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || VER="1.0.0"
+          mkdir -p dist pkgroot/usr/local/bin pkgroot/usr/local/share/zax
+          cp zaxc pkgroot/usr/local/bin/zaxc
+          cp README.md AI_INSTRUCTIONS.md pkgroot/usr/local/share/zax/
+          pkgbuild --root pkgroot \
+                   --identifier org.zaxlang.zaxc \
+                   --version "$VER" \
+                   "dist/zax-${VER}-macos-${{ matrix.arch }}.pkg"
+          tar -czf "dist/zax-${VER}-macos-${{ matrix.arch }}.tar.gz" zaxc README.md AI_INSTRUCTIONS.md scripts/install.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dist/*
+
+  windows:
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            cc: x86_64-w64-mingw32-gcc
+            wix_arch: x64
+          - arch: x86
+            cc: i686-w64-mingw32-gcc
+            wix_arch: x86
+          - arch: arm64
+            cc: aarch64-w64-mingw32-clang
+            wix_arch: arm64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM/MinGW & WiX
+        shell: pwsh
+        run: |
+          if ("${{ matrix.arch }}" -eq "arm64") {
+            choco install -y llvm-mingw --no-progress
+          } else {
+            choco install -y mingw --no-progress
+          }
+          dotnet tool install --global wix --version 5.0.2
+      - name: Build zaxc.exe (${{ matrix.arch }})
+        shell: pwsh
+        run: |
+          $env:PATH += ";C:\ProgramData\chocolatey\bin;C:\tools\mingw64\bin;C:\Program Files\llvm-mingw\bin;$env:USERPROFILE\.dotnet\tools"
+          $cc = "${{ matrix.cc }}"
+          if (-not (Get-Command $cc -ErrorAction SilentlyContinue)) {
+            $cc = "gcc"
+          }
+          & $cc -O3 -std=c11 -Isrc src/arena.c src/lexer.c src/parser.c src/heal.c src/codegen_arm64.c src/main_portable.c -o zaxc.exe
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $ver = if ("$env:GITHUB_REF_NAME" -match '^v(\d+\.\d+\.\d+)$') { $Matches[1] } else { "1.0.0" }
+          wix build packaging/windows/zax.wxs -arch ${{ matrix.wix_arch }} -d Version=$ver -d BinPath=zaxc.exe -o "dist/zax-$ver-windows-${{ matrix.arch }}.msi"
+          Compress-Archive -Path zaxc.exe,README.md,AI_INSTRUCTIONS.md -DestinationPath "dist/zax-$ver-windows-${{ matrix.arch }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/*
+
+  linux:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            deb_arch: amd64
+            rpm_arch: x86_64
+            cc: x86_64-linux-gnu-gcc
+            pkg: ""
+          - arch: i386
+            deb_arch: i386
+            rpm_arch: i686
+            cc: gcc -m32
+            pkg: gcc-multilib
+          - arch: arm64
+            deb_arch: arm64
+            rpm_arch: aarch64
+            cc: aarch64-linux-gnu-gcc
+            pkg: gcc-aarch64-linux-gnu
+          - arch: armhf
+            deb_arch: armhf
+            rpm_arch: armv7hl
+            cc: arm-linux-gnueabihf-gcc
+            pkg: gcc-arm-linux-gnueabihf
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cross-compiler & packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev rpm ${{ matrix.pkg }}
+      - name: Build zaxc (Linux ${{ matrix.arch }})
+        run: |
+          ${{ matrix.cc }} -O3 -std=c11 -Isrc src/arena.c src/lexer.c src/parser.c src/heal.c src/codegen_arm64.c src/main_portable.c -o zaxc
+          file zaxc
+      - name: Package .deb, .rpm, and .tar.gz
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || VER="1.0.0"
+          mkdir -p dist
+          tar -czf "dist/zax-${VER}-linux-${{ matrix.arch }}.tar.gz" zaxc README.md AI_INSTRUCTIONS.md scripts/install.sh
+
+          # .deb
+          mkdir -p debroot/DEBIAN debroot/usr/local/bin debroot/usr/local/share/zax
+          cp zaxc debroot/usr/local/bin/zaxc
+          chmod 755 debroot/usr/local/bin/zaxc
+          cp README.md AI_INSTRUCTIONS.md debroot/usr/local/share/zax/
+          cat > debroot/DEBIAN/control <<EOF
+          Package: zax
+          Version: ${VER}
+          Section: devel
+          Priority: optional
+          Architecture: ${{ matrix.deb_arch }}
+          Maintainer: ZAX Project
+          Description: AI-native self-healing programming language and direct machine-code compiler
+          EOF
+          dpkg-deb --build debroot "dist/zax-${VER}-linux-${{ matrix.arch }}.deb"
+
+          # .rpm
+          mkdir -p rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          cat > rpmbuild/SPECS/zax.spec <<EOF
+          Name: zax
+          Version: ${VER}
+          Release: 1
+          Summary: AI-native self-healing programming language and compiler
+          License: MIT
+          BuildArch: ${{ matrix.rpm_arch }}
+          %description
+          AI-native self-healing programming language and direct machine-code compiler.
+          %install
+          mkdir -p %{buildroot}/usr/local/bin %{buildroot}/usr/local/share/zax
+          cp $PWD/zaxc %{buildroot}/usr/local/bin/zaxc
+          cp $PWD/README.md $PWD/AI_INSTRUCTIONS.md %{buildroot}/usr/local/share/zax/
+          %files
+          /usr/local/bin/zaxc
+          /usr/local/share/zax/README.md
+          /usr/local/share/zax/AI_INSTRUCTIONS.md
+          EOF
+          rpmbuild --define "_topdir $PWD/rpmbuild" --target ${{ matrix.rpm_arch }} -bb rpmbuild/SPECS/zax.spec
+          cp rpmbuild/RPMS/${{ matrix.rpm_arch }}/*.rpm "dist/zax-${VER}-linux-${{ matrix.arch }}.rpm"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+
+  release:
+    needs: [macos, windows, linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*

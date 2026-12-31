@@ -1,0 +1,49 @@
+@F main 0 i {
+  ; 1. Safe div-by-zero outside H -> returns 0
+  L z / 100 0
+  Ps "div0_safe="
+  P z
+
+  ; 2. H catches div-by-zero with E=1
+  H {
+    L a / 42 0
+    P a
+  } {
+    Ps "healed_div0_err="
+    P E
+  }
+
+  ; 3. Bounds-checked heap array M, Q, G, N + OOB catch with E=2
+  L buf M 4
+  Ps "len="
+  P N buf
+  Q buf 0 111
+  Q buf 3 444
+  Ps "buf[3]="
+  P G buf 3
+
+  H {
+    L bad G buf 99
+    P bad
+  } {
+    Ps "healed_oob_err="
+    P E
+  }
+
+  ; 4. Explicit throw T 77 + A guard
+  H {
+    T 77
+  } {
+    Ps "healed_throw="
+    P E
+  }
+
+  L ok 5
+  A = ok 10 {
+    Ps "guard_healed="
+    S ok 10
+    P ok
+  }
+
+  R 0
+}

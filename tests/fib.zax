@@ -1,0 +1,11 @@
+@F fib 1 i i:n {
+  I <= n 1 { R n }
+  R + C fib(- n 1) C fib(- n 2)
+}
+
+@F main 0 i {
+  Ps "fib(15)="
+  L r C fib(15)
+  P r
+  R 0
+}

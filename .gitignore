@@ -1,0 +1,7 @@
+src/*.o
+zaxc
+zaxc.exe
+tests/*.out
+tests/*.healed
+dist/
+.DS_Store

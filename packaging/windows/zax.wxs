@@ -1,0 +1,27 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="ZAX Compiler"
+           Manufacturer="ZAX Project"
+           Version="$(var.Version)"
+           UpgradeCode="B9B7E4F2-3D5C-4A81-9E12-77A8D1F20001">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of ZAX Compiler is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="ZAX">
+        <Component Id="ZaxBin" Guid="*">
+          <File Id="ZaxExe" Source="$(var.BinPath)" KeyPath="yes" />
+          <Environment Id="PATH" Name="PATH" Value="[INSTALLFOLDER]" Permanent="no" Part="last" Action="set" System="yes" />
+        </Component>
+        <Component Id="ZaxDocs" Guid="*">
+          <File Id="ReadmeMd" Source="README.md" />
+          <File Id="AiMd" Source="AI_INSTRUCTIONS.md" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="ZAX Compiler" Level="1">
+      <ComponentRef Id="ZaxBin" />
+      <ComponentRef Id="ZaxDocs" />
+    </Feature>
+  </Package>
+</Wix>
