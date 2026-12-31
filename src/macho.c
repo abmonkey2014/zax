@@ -9,7 +9,8 @@ static uint64_t align_up(uint64_t v, uint64_t a) {
     return (v + a - 1) & ~(a - 1);
 }
 
-bool zax_write_macho_arm64(const char *path, const ZaxCodeBuf *code) {
+static bool write_macho_arch(const char *path, const ZaxCodeBuf *code,
+                             cpu_type_t cputype, cpu_subtype_t cpusubtype, uint64_t page_sz) {
     const char *dyld_path = "/usr/lib/dyld";
     const char *libsys_path = "/usr/lib/libSystem.B.dylib";
 
@@ -34,9 +35,9 @@ bool zax_write_macho_arm64(const char *path, const ZaxCodeBuf *code) {
     /* Leave 64 bytes of header padding so codesign can append LC_CODE_SIGNATURE */
     uint32_t text_offset = (uint32_t)align_up(header_and_cmds + 64, 16);
     uint64_t text_end = text_offset + code->code_len;
-    uint64_t text_seg_size = align_up(text_end, 0x4000);
+    uint64_t text_seg_size = align_up(text_end, page_sz);
     uint64_t linkedit_off = text_seg_size;
-    uint64_t linkedit_size = 16; /* 4-byte empty string table + padding */
+    uint64_t linkedit_size = 16;
     uint64_t total_file_size = linkedit_off + linkedit_size;
 
     uint8_t *img = (uint8_t *)calloc(1, total_file_size);
@@ -45,8 +46,8 @@ bool zax_write_macho_arm64(const char *path, const ZaxCodeBuf *code) {
     /* Mach-O 64 Header */
     struct mach_header_64 *mh = (struct mach_header_64 *)img;
     mh->magic = MH_MAGIC_64;
-    mh->cputype = CPU_TYPE_ARM64;
-    mh->cpusubtype = CPU_SUBTYPE_ARM64_ALL;
+    mh->cputype = cputype;
+    mh->cpusubtype = cpusubtype;
     mh->filetype = MH_EXECUTE;
     mh->ncmds = ncmds;
     mh->sizeofcmds = sizeofcmds;
@@ -92,7 +93,7 @@ bool zax_write_macho_arm64(const char *path, const ZaxCodeBuf *code) {
     le->cmdsize = sizeof(struct segment_command_64);
     strncpy(le->segname, "__LINKEDIT", 16);
     le->vmaddr = 0x100000000ULL + text_seg_size;
-    le->vmsize = 0x4000;
+    le->vmsize = page_sz;
     le->fileoff = linkedit_off;
     le->filesize = linkedit_size;
     le->maxprot = VM_PROT_READ;
@@ -175,4 +176,12 @@ bool zax_write_macho_arm64(const char *path, const ZaxCodeBuf *code) {
     if (written != total_file_size) return false;
     chmod(path, 0755);
     return true;
+}
+
+bool zax_write_macho_arm64(const char *path, const ZaxCodeBuf *code) {
+    return write_macho_arch(path, code, CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, 0x4000);
+}
+
+bool zax_write_macho_x86_64(const char *path, const ZaxCodeBuf *code) {
+    return write_macho_arch(path, code, CPU_TYPE_X86_64, CPU_SUBTYPE_X86_64_ALL, 0x1000);
 }

@@ -61,12 +61,21 @@ static const char *heal_kind_str(ZaxHealKind k) {
     return rc;
 }
 
-- (ZaxCompileResult *)compileFile:(NSString *)inputPath
-                       outputPath:(NSString * _Nullable)outputPath
-                   emitHealedPath:(NSString * _Nullable)healedPath
-                           aiDiag:(BOOL)aiDiag
-                           jitRun:(BOOL)jitRun {
+- (ZaxCompileResult * _Nonnull)compileFile:(NSString * _Nonnull)inputPath
+                                outputPath:(NSString * _Nullable)outputPath
+                            emitHealedPath:(NSString * _Nullable)healedPath
+                                    target:(NSString * _Nullable)target
+                                    aiDiag:(BOOL)aiDiag
+                                    jitRun:(BOOL)jitRun {
     ZaxCompileResult *res = [[ZaxCompileResult alloc] init];
+
+    ZaxTarget tgt = ZAX_TARGET_MACOS_ARM64;
+    if (target) {
+        if ([target isEqualToString:@"macos-x86_64"]) tgt = ZAX_TARGET_MACOS_X86_64;
+        else if ([target isEqualToString:@"linux-arm64"]) tgt = ZAX_TARGET_LINUX_ARM64;
+        else if ([target isEqualToString:@"linux-x86_64"]) tgt = ZAX_TARGET_LINUX_X86_64;
+        else if ([target isEqualToString:@"macos-arm64"]) tgt = ZAX_TARGET_MACOS_ARM64;
+    }
 
     NSError *readErr = nil;
     NSData *data = [NSData dataWithContentsOfFile:inputPath options:0 error:&readErr];
@@ -91,7 +100,12 @@ static const char *heal_kind_str(ZaxHealKind k) {
     zax_heal_program(&arena, &prog, &log);
 
     ZaxCodeBuf code = {0};
-    BOOL ok = zax_codegen_arm64(&arena, &prog, &code, &log);
+    BOOL ok = NO;
+    if (tgt == ZAX_TARGET_MACOS_ARM64 || tgt == ZAX_TARGET_LINUX_ARM64) {
+        ok = zax_codegen_arm64(&arena, &prog, &code, &log);
+    } else {
+        ok = zax_codegen_x86_64(&arena, &prog, &code, &log, tgt == ZAX_TARGET_MACOS_X86_64);
+    }
 
     uint64_t t1 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     res.compileMicroseconds = (t1 - t0) / 1000ULL;
@@ -124,12 +138,22 @@ static const char *heal_kind_str(ZaxHealKind k) {
     }
 
     if (ok && outputPath) {
-        if (!zax_write_macho_arm64(outputPath.UTF8String, &code)) {
-            fprintf(stderr, "ERR|MACHO|failed writing %s\n", outputPath.UTF8String);
-            ok = NO;
-        } else if (![self codesignBinary:outputPath]) {
-            fprintf(stderr, "ERR|CODESIGN|failed signing %s\n", outputPath.UTF8String);
-            ok = NO;
+        if (tgt == ZAX_TARGET_MACOS_ARM64 || tgt == ZAX_TARGET_MACOS_X86_64) {
+            BOOL w = (tgt == ZAX_TARGET_MACOS_ARM64)
+                ? zax_write_macho_arm64(outputPath.UTF8String, &code)
+                : zax_write_macho_x86_64(outputPath.UTF8String, &code);
+            if (!w) {
+                fprintf(stderr, "ERR|MACHO|failed writing %s\n", outputPath.UTF8String);
+                ok = NO;
+            } else if (![self codesignBinary:outputPath]) {
+                fprintf(stderr, "ERR|CODESIGN|failed signing %s\n", outputPath.UTF8String);
+                ok = NO;
+            }
+        } else {
+            if (!zax_write_elf64(outputPath.UTF8String, &code, tgt == ZAX_TARGET_LINUX_ARM64)) {
+                fprintf(stderr, "ERR|ELF|failed writing %s\n", outputPath.UTF8String);
+                ok = NO;
+            }
         }
     }
 

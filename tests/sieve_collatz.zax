@@ -1,0 +1,67 @@
+@G LIMIT 100
+
+@F sieve_count 1 i i:n {
+  L sieve Mb + n 1
+  L i 2
+  F i 2 n {
+    I = Gb sieve i 0 {
+      X C mark_multiples(sieve n i)
+    } {}
+  }
+  L count 0
+  L p 2
+  W < p n {
+    I = Gb sieve p 0 {
+      S count + count 1
+      S last_prime p
+    } {}
+    S p + p 1
+  }
+  R count
+}
+
+@F mark_multiples 3 v p:buf p:limit i:step {
+  L m * step step
+  H {
+    Wl limit <= m limit {
+      Qb buf m 1
+      S m + m step
+    }
+  } {
+    I = E 3 {
+      Ps "watchdog tripped in sieve"
+      Pn
+    } {}
+  }
+  R 0
+}
+
+@F collatz_steps 1 i i:n {
+  L steps 0
+  L cur n
+  H {
+    Wl 500 > cur 1 {
+      I = % cur 2 0 {
+        S cur / cur 2
+      } {
+        S cur + * 3 cur 1
+      }
+      S steps + steps 1
+    }
+  } {
+    T E
+  }
+  R steps
+}
+
+@F main 0 i {
+  L primes C sieve_count(LIMIT)
+  Ps "Primes <= 100: "
+  P primes
+
+  L steps C collatz_steps(27)
+  Ps "Collatz(27) steps: "
+  P steps
+
+  R 0
+}

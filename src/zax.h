@@ -14,6 +14,7 @@ extern "C" {
  * ========================================================================= */
 typedef enum {
     ZAX_TARGET_MACOS_ARM64 = 0,
+    ZAX_TARGET_MACOS_X86_64,
     ZAX_TARGET_LINUX_ARM64,
     ZAX_TARGET_LINUX_X86_64
 } ZaxTarget;
@@ -351,7 +352,12 @@ typedef struct {
 bool zax_codegen_arm64(ZaxArena *arena, const ZaxProgram *prog,
                        ZaxCodeBuf *out, ZaxHealLog *log);
 
+bool zax_codegen_x86_64(ZaxArena *arena, const ZaxProgram *prog,
+                        ZaxCodeBuf *out, ZaxHealLog *log, bool is_macos);
+
 bool zax_write_macho_arm64(const char *path, const ZaxCodeBuf *code);
+bool zax_write_macho_x86_64(const char *path, const ZaxCodeBuf *code);
+bool zax_write_elf64(const char *path, const ZaxCodeBuf *code, bool is_arm64);
 
 #ifdef __cplusplus
 }

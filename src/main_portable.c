@@ -32,16 +32,31 @@ static char *read_entire_file(const char *path, size_t *out_len) {
     return buf;
 }
 
+static ZaxTarget default_host_target(void) {
+#if defined(__linux__) && defined(__x86_64__)
+    return ZAX_TARGET_LINUX_X86_64;
+#elif defined(__linux__) && defined(__aarch64__)
+    return ZAX_TARGET_LINUX_ARM64;
+#elif defined(__APPLE__) && defined(__x86_64__)
+    return ZAX_TARGET_MACOS_X86_64;
+#elif defined(__x86_64__) || defined(_M_X64)
+    return ZAX_TARGET_LINUX_X86_64;
+#else
+    return ZAX_TARGET_LINUX_ARM64;
+#endif
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "zaxc - ZAX AI-Native Self-Healing Compiler\n"
-                        "usage: zaxc <input.zax> [-o <bin>] [--ai-diag] [--emit-healed <file>]\n");
+                        "usage: zaxc <input.zax> [-o <bin>] [--target <linux-x86_64|linux-arm64>] [--ai-diag] [--emit-healed <file>]\n");
         return 1;
     }
 
     const char *input_path = NULL;
     const char *output_path = NULL;
     const char *healed_path = NULL;
+    const char *target_str = NULL;
     bool ai_diag = false;
 
     for (int i = 1; i < argc; i++) {
@@ -49,10 +64,12 @@ int main(int argc, char **argv) {
             output_path = argv[++i];
         } else if (strcmp(argv[i], "--emit-healed") == 0 && i + 1 < argc) {
             healed_path = argv[++i];
+        } else if (strcmp(argv[i], "--target") == 0 && i + 1 < argc) {
+            target_str = argv[++i];
         } else if (strcmp(argv[i], "--ai-diag") == 0) {
             ai_diag = true;
         } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
-            fprintf(stderr, "usage: zaxc <input.zax> [-o <bin>] [--ai-diag] [--emit-healed <file>]\n");
+            fprintf(stderr, "usage: zaxc <input.zax> [-o <bin>] [--target <linux-x86_64|linux-arm64>] [--ai-diag] [--emit-healed <file>]\n");
             return 0;
         } else if (argv[i][0] != '-') {
             input_path = argv[i];
@@ -61,6 +78,14 @@ int main(int argc, char **argv) {
 
     if (!input_path) return 1;
     if (!output_path) output_path = "a.out";
+
+    ZaxTarget tgt = default_host_target();
+    if (target_str) {
+        if (strcmp(target_str, "linux-x86_64") == 0) tgt = ZAX_TARGET_LINUX_X86_64;
+        else if (strcmp(target_str, "linux-arm64") == 0) tgt = ZAX_TARGET_LINUX_ARM64;
+        else if (strcmp(target_str, "macos-x86_64") == 0) tgt = ZAX_TARGET_MACOS_X86_64;
+        else if (strcmp(target_str, "macos-arm64") == 0) tgt = ZAX_TARGET_MACOS_ARM64;
+    }
 
     size_t src_len = 0;
     char *src = read_entire_file(input_path, &src_len);
@@ -82,7 +107,12 @@ int main(int argc, char **argv) {
     zax_heal_program(&arena, &prog, &log);
 
     ZaxCodeBuf code = {0};
-    bool ok = zax_codegen_arm64(&arena, &prog, &code, &log);
+    bool ok = false;
+    if (tgt == ZAX_TARGET_LINUX_ARM64 || tgt == ZAX_TARGET_MACOS_ARM64) {
+        ok = zax_codegen_arm64(&arena, &prog, &code, &log);
+    } else {
+        ok = zax_codegen_x86_64(&arena, &prog, &code, &log, tgt == ZAX_TARGET_MACOS_X86_64);
+    }
     clock_t t1 = clock();
 
     if (ai_diag) {
@@ -109,8 +139,10 @@ int main(int argc, char **argv) {
     }
 
     if (ok && output_path) {
-        FILE *of = fopen(output_path, "wb");
-        if (of) { fwrite(code.code, 1, code.code_len, of); fclose(of); }
+        if (!zax_write_elf64(output_path, &code, tgt == ZAX_TARGET_LINUX_ARM64 || tgt == ZAX_TARGET_MACOS_ARM64)) {
+            fprintf(stderr, "ERR|ELF|failed writing %s\n", output_path);
+            ok = false;
+        }
     }
 
     free(src);

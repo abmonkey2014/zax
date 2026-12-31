@@ -77,7 +77,7 @@ jobs:
           if (-not (Get-Command $cc -ErrorAction SilentlyContinue)) {
             $cc = "gcc"
           }
-          & $cc -O3 -std=c11 -Isrc src/arena.c src/lexer.c src/parser.c src/heal.c src/codegen_arm64.c src/main_portable.c -o zaxc.exe
+          & $cc -O3 -std=c11 -Isrc src/arena.c src/lexer.c src/parser.c src/heal.c src/codegen_arm64.c src/codegen_x86_64.c src/elf.c src/main_portable.c -o zaxc.exe
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $ver = if ("$env:GITHUB_REF_NAME" -match '^v(\d+\.\d+\.\d+)$') { $Matches[1] } else { "1.0.0" }
           wix build packaging/windows/zax.wxs -arch ${{ matrix.wix_arch }} -d Version=$ver -d BinPath=zaxc.exe -o "dist/zax-$ver-windows-${{ matrix.arch }}.msi"
@@ -120,7 +120,7 @@ jobs:
           sudo apt-get install -y dpkg-dev rpm ${{ matrix.pkg }}
       - name: Build zaxc (Linux ${{ matrix.arch }})
         run: |
-          ${{ matrix.cc }} -O3 -std=c11 -Isrc src/arena.c src/lexer.c src/parser.c src/heal.c src/codegen_arm64.c src/main_portable.c -o zaxc
+          ${{ matrix.cc }} -O3 -std=c11 -Isrc src/arena.c src/lexer.c src/parser.c src/heal.c src/codegen_arm64.c src/codegen_x86_64.c src/elf.c src/main_portable.c -o zaxc
           file zaxc
       - name: Package .deb, .rpm, and .tar.gz
         run: |

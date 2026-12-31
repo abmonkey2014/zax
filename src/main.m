@@ -3,8 +3,8 @@
 
 static void print_usage(void) {
     fprintf(stderr,
-        "zaxc - ZAX AI-Native Self-Healing ARM64 Compiler (C + ObjC)\n"
-        "usage: zaxc <input.zax> [-o <bin>] [--jit] [--ai-diag] [--emit-healed <file>]\n");
+        "zaxc - ZAX AI-Native Self-Healing Compiler (C + ObjC)\n"
+        "usage: zaxc <input.zax> [-o <bin>] [--target <macos-arm64|macos-x86_64|linux-arm64|linux-x86_64>] [--jit] [--ai-diag] [--emit-healed <file>]\n");
 }
 
 int main(int argc, const char *argv[]) {
@@ -17,6 +17,7 @@ int main(int argc, const char *argv[]) {
         NSString *inputPath = nil;
         NSString *outputPath = nil;
         NSString *healedPath = nil;
+        NSString *target = nil;
         BOOL aiDiag = NO;
         BOOL jitRun = NO;
 
@@ -26,6 +27,8 @@ int main(int argc, const char *argv[]) {
                 outputPath = [NSString stringWithUTF8String:argv[++i]];
             } else if ([arg isEqualToString:@"--emit-healed"] && i + 1 < argc) {
                 healedPath = [NSString stringWithUTF8String:argv[++i]];
+            } else if ([arg isEqualToString:@"--target"] && i + 1 < argc) {
+                target = [NSString stringWithUTF8String:argv[++i]];
             } else if ([arg isEqualToString:@"--ai-diag"]) {
                 aiDiag = YES;
             } else if ([arg isEqualToString:@"--jit"]) {
@@ -51,6 +54,7 @@ int main(int argc, const char *argv[]) {
         ZaxCompileResult *res = [compiler compileFile:inputPath
                                            outputPath:outputPath
                                        emitHealedPath:healedPath
+                                               target:target
                                                aiDiag:aiDiag
                                                jitRun:jitRun];
         if (!res.success) {

@@ -15,6 +15,7 @@
 - (ZaxCompileResult * _Nonnull)compileFile:(NSString * _Nonnull)inputPath
                                 outputPath:(NSString * _Nullable)outputPath
                             emitHealedPath:(NSString * _Nullable)healedPath
+                                    target:(NSString * _Nullable)target
                                     aiDiag:(BOOL)aiDiag
                                     jitRun:(BOOL)jitRun;
 

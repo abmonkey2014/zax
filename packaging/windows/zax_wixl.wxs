@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="ZAX Compiler"
+           Language="1033"
+           Version="1.0.0"
+           Manufacturer="ZAX Project"
+           UpgradeCode="B9B7E4F2-3D5C-4A81-9E12-77A8D1F20001">
+    <Package InstallerVersion="200" Compressed="yes" InstallScope="perMachine" />
+    <Media Id="1" Cabinet="zax.cab" EmbedCab="yes" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="$(var.ProgDir)">
+        <Directory Id="INSTALLDIR" Name="ZAX">
+          <Component Id="ZaxBin" Guid="A1B2C3D4-1111-2222-3333-444455556666">
+            <File Id="ZaxExe" Source="$(var.BinPath)" KeyPath="yes" />
+          </Component>
+          <Component Id="ZaxDocs" Guid="A1B2C3D4-1111-2222-3333-444455556667">
+            <File Id="ReadmeMd" Source="README.md" KeyPath="yes" />
+            <File Id="AiMd" Source="AI_INSTRUCTIONS.md" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <Feature Id="MainFeature" Title="ZAX Compiler" Level="1">
+      <ComponentRef Id="ZaxBin" />
+      <ComponentRef Id="ZaxDocs" />
+    </Feature>
+  </Product>
+</Wix>
