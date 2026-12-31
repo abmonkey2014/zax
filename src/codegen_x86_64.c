@@ -424,9 +424,15 @@ static void collect_locs(X64CG *cg, const ZaxStmtBlock *blk, uint32_t *h_cnt, ui
             collect_locs(cg, &s->u.if_s.else_blk, h_cnt, hid_cnt);
         } else if (s->kind == STMT_WHILE) {
             collect_locs(cg, &s->u.while_s.body, h_cnt, hid_cnt);
-        } else if (s->kind == STMT_WATCHDOG) {
+        } else if (s->kind == STMT_WATCHDOG || s->kind == STMT_REPEAT) {
             (*hid_cnt)++;
             collect_locs(cg, &s->u.while_s.body, h_cnt, hid_cnt);
+        } else if (s->kind == STMT_SWITCH) {
+            (*hid_cnt)++;
+            for (uint32_t c = 0; c < s->u.switch_s.case_count; c++) {
+                collect_locs(cg, &s->u.switch_s.case_blks[c], h_cnt, hid_cnt);
+            }
+            collect_locs(cg, &s->u.switch_s.def_blk, h_cnt, hid_cnt);
         } else if (s->kind == STMT_FOR) {
             get_or_add_loc(cg, s->u.for_s.var, s->u.for_s.var_len);
             (*hid_cnt)++;
@@ -460,8 +466,62 @@ static void gen_x64_expr(X64CG *cg, const ZaxExpr *e) {
         case EXPR_CLK:
             e8(cg, 0x0F); e8(cg, 0x31); /* rdtsc */
             e8(cg, 0x48); e8(cg, 0xC1); e8(cg, 0xE2); e8(cg, 32);
-            e8(cg, 0x48); e8(cg, 0x09); e8(cg, 0xD0); /* or rax, rdx */
+            e8(cg, 0x48); e8(cg, 0x09); e8(cg, 0xD0);
             break;
+        case EXPR_RND:
+            e8(cg, 0x0F); e8(cg, 0x31);
+            e8(cg, 0x48); e8(cg, 0xC1); e8(cg, 0xE2); e8(cg, 32);
+            e8(cg, 0x48); e8(cg, 0x09); e8(cg, 0xD0);
+            /* rax ^= rax >> 12; rax *= 0x2545F4914F6CDD1D */
+            e8(cg, 0x48); e8(cg, 0x89); e8(cg, 0xC1);
+            e8(cg, 0x48); e8(cg, 0xC1); e8(cg, 0xE9); e8(cg, 12);
+            e8(cg, 0x48); e8(cg, 0x31); e8(cg, 0xC8);
+            e8(cg, 0x48); e8(cg, 0xB9); e64(cg, 0x2545F4914F6CDD1DULL);
+            e8(cg, 0x48); e8(cg, 0x0F); e8(cg, 0xAF); e8(cg, 0xC1);
+            break;
+        case EXPR_STRLIT: {
+            uint32_t slen = e->u.strlit.len;
+            uint32_t lstr = new_lbl(cg), laft = new_lbl(cg);
+            e8(cg, 0xBF); e32(cg, slen);
+            emit_call_off(cg, cg->helper_alloc_b);
+            e8(cg, 0x50); /* push dst */
+            emit_lea_rax_lbl(cg, lstr); /* src in rax */
+            e8(cg, 0x48); e8(cg, 0x89); e8(cg, 0xC6); /* rsi = src */
+            e8(cg, 0x5F); /* rdi = dst */
+            e8(cg, 0x57); /* keep dst on stack */
+            e8(cg, 0xB9); e32(cg, slen); /* ecx = slen */
+            e8(cg, 0xFC); /* cld */
+            e8(cg, 0xF3); e8(cg, 0xA4); /* rep movsb */
+            e8(cg, 0x58); /* pop rax = dst */
+            emit_jmp(cg, laft);
+            bind_lbl(cg, lstr);
+            ebytes(cg, e->u.strlit.str, slen);
+            bind_lbl(cg, laft);
+            break;
+        }
+        case EXPR_MEMEQ: {
+            gen_x64_expr(cg, e->u.mem.a); e8(cg, 0x50);
+            gen_x64_expr(cg, e->u.mem.b);
+            e8(cg, 0x48); e8(cg, 0x89); e8(cg, 0xC6); /* rsi = b */
+            e8(cg, 0x5F); /* rdi = a */
+            uint32_t lf = new_lbl(cg), lt = new_lbl(cg), ld = new_lbl(cg);
+            e8(cg, 0x48); e8(cg, 0x85); e8(cg, 0xFF); emit_jcc(cg, CC_E, lf);
+            e8(cg, 0x48); e8(cg, 0x85); e8(cg, 0xF6); emit_jcc(cg, CC_E, lf);
+            e8(cg, 0x48); e8(cg, 0x8B); e8(cg, 0x4F); e8(cg, 0xF8); /* rcx = [rdi-8] */
+            e8(cg, 0x48); e8(cg, 0x3B); e8(cg, 0x4E); e8(cg, 0xF8); /* cmp rcx, [rsi-8] */
+            emit_jcc(cg, CC_NE, lf);
+            e8(cg, 0x48); e8(cg, 0x85); e8(cg, 0xC9); emit_jcc(cg, CC_E, lt);
+            e8(cg, 0xFC); /* cld */
+            e8(cg, 0xF3); e8(cg, 0xA6); /* repe cmpsb */
+            emit_jcc(cg, CC_E, lt);
+            bind_lbl(cg, lf);
+            e8(cg, 0x31); e8(cg, 0xC0);
+            emit_jmp(cg, ld);
+            bind_lbl(cg, lt);
+            e8(cg, 0xB8); e32(cg, 1);
+            bind_lbl(cg, ld);
+            break;
+        }
         case EXPR_READ_C:
             emit_call_off(cg, cg->helper_read_c);
             break;
@@ -808,6 +868,86 @@ static void gen_x64_blk(X64CG *cg, const ZaxStmtBlock *blk, int32_t *hfc, int32_
                 emit_jmp(cg, ltop);
                 bind_lbl(cg, lend);
                 if (cg->loop_depth > 0) cg->loop_depth--;
+                break;
+            }
+            case STMT_REPEAT: {
+                int32_t roff = *hc; *hc -= 8;
+                gen_x64_expr(cg, s->u.while_s.cond);
+                emit_store_rbp(cg, roff);
+                uint32_t ltop = new_lbl(cg), lcont = new_lbl(cg), lend = new_lbl(cg);
+                if (cg->loop_depth < 32) {
+                    cg->loop_cont[cg->loop_depth] = lcont;
+                    cg->loop_break[cg->loop_depth] = lend;
+                    cg->loop_depth++;
+                }
+                bind_lbl(cg, ltop);
+                emit_load_rbp(cg, roff);
+                e8(cg, 0x48); e8(cg, 0x83); e8(cg, 0xF8); e8(cg, 0);
+                emit_jcc(cg, CC_LE, lend);
+                gen_x64_blk(cg, &s->u.while_s.body, hfc, hc);
+                bind_lbl(cg, lcont);
+                emit_load_rbp(cg, roff);
+                e8(cg, 0x48); e8(cg, 0xFF); e8(cg, 0xC8);
+                emit_store_rbp(cg, roff);
+                emit_jmp(cg, ltop);
+                bind_lbl(cg, lend);
+                if (cg->loop_depth > 0) cg->loop_depth--;
+                break;
+            }
+            case STMT_SWITCH: {
+                int32_t soff = *hc; *hc -= 8;
+                gen_x64_expr(cg, s->u.switch_s.val);
+                emit_store_rbp(cg, soff);
+                uint32_t lend = new_lbl(cg);
+                uint32_t *clbls = (uint32_t *)zax_arena_alloc(cg->arena, (s->u.switch_s.case_count + 1) * sizeof(uint32_t));
+                for (uint32_t c = 0; c < s->u.switch_s.case_count; c++) {
+                    clbls[c] = new_lbl(cg);
+                    emit_load_rbp(cg, soff);
+                    e8(cg, 0x48); e8(cg, 0xB9); e64(cg, (uint64_t)s->u.switch_s.case_vals[c]);
+                    e8(cg, 0x48); e8(cg, 0x39); e8(cg, 0xC8);
+                    emit_jcc(cg, CC_E, clbls[c]);
+                }
+                gen_x64_blk(cg, &s->u.switch_s.def_blk, hfc, hc);
+                emit_jmp(cg, lend);
+                for (uint32_t c = 0; c < s->u.switch_s.case_count; c++) {
+                    bind_lbl(cg, clbls[c]);
+                    gen_x64_blk(cg, &s->u.switch_s.case_blks[c], hfc, hc);
+                    emit_jmp(cg, lend);
+                }
+                bind_lbl(cg, lend);
+                break;
+            }
+            case STMT_PRINT_B: {
+                gen_x64_expr(cg, s->u.print_i.val);
+                uint32_t lskip = new_lbl(cg);
+                e8(cg, 0x48); e8(cg, 0x85); e8(cg, 0xC0);
+                emit_jcc(cg, CC_E, lskip);
+                e8(cg, 0x48); e8(cg, 0x8B); e8(cg, 0x70); e8(cg, 0xF8); /* mov rsi, [rax-8] */
+                e8(cg, 0x48); e8(cg, 0x89); e8(cg, 0xC7); /* mov rdi, rax */
+                emit_call_off(cg, cg->helper_print_s);
+                bind_lbl(cg, lskip);
+                break;
+            }
+            case STMT_MEMCPY: {
+                gen_x64_expr(cg, s->u.store.ptr); e8(cg, 0x50);
+                gen_x64_expr(cg, s->u.store.idx); e8(cg, 0x50);
+                gen_x64_expr(cg, s->u.store.val);
+                e8(cg, 0x48); e8(cg, 0x89); e8(cg, 0xC1); /* rcx = len */
+                e8(cg, 0x5E); /* rsi = src */
+                e8(cg, 0x5F); /* rdi = dst */
+                uint32_t loob = new_lbl(cg), ld = new_lbl(cg);
+                e8(cg, 0x48); e8(cg, 0x85); e8(cg, 0xFF); emit_jcc(cg, CC_E, loob);
+                e8(cg, 0x48); e8(cg, 0x85); e8(cg, 0xF6); emit_jcc(cg, CC_E, loob);
+                e8(cg, 0x48); e8(cg, 0x83); e8(cg, 0xF9); e8(cg, 0); emit_jcc(cg, CC_L, loob);
+                e8(cg, 0x48); e8(cg, 0x3B); e8(cg, 0x4F); e8(cg, 0xF8); emit_jcc(cg, CC_G, loob);
+                e8(cg, 0x48); e8(cg, 0x3B); e8(cg, 0x4E); e8(cg, 0xF8); emit_jcc(cg, CC_G, loob);
+                e8(cg, 0xFC); /* cld */
+                e8(cg, 0xF3); e8(cg, 0xA4); /* rep movsb */
+                emit_jmp(cg, ld);
+                bind_lbl(cg, loob);
+                e8(cg, 0xBF); e32(cg, 2);
+                emit_call_off(cg, cg->helper_trap);
+                bind_lbl(cg, ld);
                 break;
             }
             case STMT_BREAK:

@@ -1,0 +1,46 @@
+@F main 0 i {
+  ; Compound assignments +=, -=, *=, ++, --
+  L x 10
+  += x 5
+  -= x 3
+  *= x 2
+  ++ x
+  -- x
+  Ps "compound="
+  P x
+
+  ; Repeat-N loop
+  L rsum 0
+  Rep 4 {
+    += rsum 10
+  }
+  Ps "rep="
+  P rsum
+
+  ; Switch J
+  F k 0 3 {
+    J k {
+      0 { Ps "case0 " }
+      1 { Ps "case1 " }
+      _ { Ps "default" Pn }
+    }
+  }
+
+  ; First-class string buffer Sl, Pb, Mc, Me
+  L s1 Sl "ZAX!"
+  L s2 Mb 4
+  Mc s2 s1 4
+  Ps "buf="
+  Pb s2
+  Pn
+  Ps "eq="
+  P Me s1 s2
+
+  ; Rnd PRNG
+  L r1 Rnd
+  L r2 Rnd
+  Ps "rnd_nz="
+  P != r1 0
+
+  R 0
+}

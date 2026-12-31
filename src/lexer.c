@@ -167,6 +167,11 @@ void zax_lex(ZaxArena *arena, const char *src, size_t len, ZaxTokenList *out) {
             else if (c == '>' && c2 == '=') k2 = TOK_GTE;
             else if (c == '&' && c2 == '&') k2 = TOK_LAND;
             else if (c == '|' && c2 == '|') k2 = TOK_LOR;
+            else if (c == '+' && c2 == '=') k2 = TOK_PLUSEQ;
+            else if (c == '-' && c2 == '=') k2 = TOK_MINUSEQ;
+            else if (c == '*' && c2 == '=') k2 = TOK_MULEQ;
+            else if (c == '+' && c2 == '+') k2 = TOK_INC;
+            else if (c == '-' && c2 == '-') k2 = TOK_DEC;
             if (k2 != TOK_UNKNOWN) {
                 push_tok(out, k2, src + i, 2, tline, tcol, 0);
                 i += 2; col += 2;

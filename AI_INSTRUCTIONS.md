@@ -26,11 +26,15 @@
 |---|---|---|
 | `L` | `L <name> <expr>` | Declare local variable and assign `<expr>` |
 | `S` | `S <name> <expr>` | Assign existing local or global variable |
+| `+=` / `-=` / `*=` | `+= <var> <expr>` | Compound in-place add/sub/mul |
+| `++` / `--` | `++ <var>` / `-- <var>` | Increment / decrement variable by 1 |
 | `R` | `R <expr>` | Return `<expr>` from function |
 | `I` | `I <cond> { <then> } [{ <else> }]` | Conditional branch |
+| `J` | `J <expr> { <v1> { ... } _ { ... } }` | Switch / jump-table dispatch |
 | `W` | `W <cond> { <body> }` | While loop |
 | `Wl` | `Wl <max> <cond> { <body> }` | Watchdog while loop (traps `E=3` if iterations > `<max>`) |
 | `F` | `F <var> <start> <end> { <body> }` | Counted loop: `for var = start; var < end; var++` |
+| `Rep` | `Rep <count> { <body> }` | Repeat `<body>` `<count>` times |
 | `B` | `B` | Break out of innermost `W`, `Wl`, or `F` |
 | `K` | `K` | Continue to next iteration of innermost `W`, `Wl`, or `F` |
 | `H` | `H { <try> } { <heal> }` | Self-healing try/recover block (`E` holds fault code in `<heal>`) |
@@ -40,8 +44,10 @@
 | `Pc` | `Pc <expr>` | Print single ASCII byte (`expr & 0xFF`) |
 | `Pn` | `Pn` | Print newline (`\n`) |
 | `Ps` | `Ps "<text>"` | Print string literal |
+| `Pb` | `Pb <ptr>` | Print byte buffer `ptr` (`N(ptr)` bytes) |
 | `Q` | `Q <ptr> <idx> <val>` | Bounds-checked 64-bit store `ptr[idx] = val` |
 | `Qb` | `Qb <ptr> <idx> <val>` | Bounds-checked byte store `ptr[idx] = val & 0xFF` |
+| `Mc` | `Mc <dst> <src> <len>` | Bounds-checked byte copy (`E=2` on OOB) |
 | `Exit` | `Exit <expr>` | Terminate process immediately with exit code `<expr>` |
 | `X` | `X <expr>` | Evaluate `<expr>` and discard result |
 
@@ -51,6 +57,7 @@
   - `<var>` (local, parameter, or `@G` global)
   - `E` (fault code inside `H` heal block: `1`=div/mod0, `2`=OOB/null, `3`=watchdog, other=`T <code>`)
   - `Clk` (monotonic hardware tick counter)
+  - `Rnd` (fast 64-bit pseudo-random integer)
   - `Ri` (read signed 64-bit integer from stdin)
   - `Rc` (read 1 byte from stdin, `0..255` or `-1` on EOF)
 - **Arithmetic & Bitwise (arity 2)**: `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`
@@ -63,8 +70,10 @@
 - **Memory**:
   - `M <count>` — Allocate `<count>` 64-bit words (zeroed, length-tagged)
   - `Mb <bytes>` — Allocate `<bytes>` byte buffer (zeroed, length-tagged)
+  - `Sl "<text>"` — Allocate byte buffer initialized with string literal
   - `G <ptr> <idx>` — Bounds-checked 64-bit word load (`E=2` on OOB)
   - `Gb <ptr> <idx>` — Bounds-checked byte load (`0..255`, `E=2` on OOB)
+  - `Me <a> <b>` — Buffer equality (`1` if `N(a)==N(b)` and bytes match, else `0`)
   - `N <ptr>` — Buffer length (`0` if null)
 - **Calls**: `C <fn>(<arg1> <arg2> ...)`
 

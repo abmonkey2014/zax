@@ -79,6 +79,11 @@ typedef enum {
     TOK_NOT,        /* ! */
     TOK_BNOT,       /* ~ */
     TOK_NEG,        /* _ */
+    TOK_PLUSEQ,     /* += */
+    TOK_MINUSEQ,    /* -= */
+    TOK_MULEQ,      /* *= */
+    TOK_INC,        /* ++ */
+    TOK_DEC,        /* -- */
     TOK_UNKNOWN
 } ZaxTokKind;
 
@@ -123,13 +128,16 @@ typedef enum {
     EXPR_CLZ,       /* Clz a */
     EXPR_CTZ,       /* Ctz a */
     EXPR_CLK,       /* Clk */
+    EXPR_RND,       /* Rnd */
     EXPR_READ_I,    /* Ri */
     EXPR_READ_C,    /* Rc */
     EXPR_CALL,
     EXPR_ALLOC,     /* M <count> */
     EXPR_ALLOC_B,   /* Mb <bytes> */
+    EXPR_STRLIT,    /* Sl "str" */
     EXPR_LOAD,      /* G <ptr> <idx> */
     EXPR_LOAD_B,    /* Gb <ptr> <idx> */
+    EXPR_MEMEQ,     /* Me a b */
     EXPR_LEN        /* N <ptr> */
 } ZaxExprKind;
 
@@ -165,6 +173,10 @@ struct ZaxExpr {
             uint32_t nargs;
         } call;
         struct {
+            const char *str;
+            uint32_t len;
+        } strlit;
+        struct {
             ZaxExpr *a;
             ZaxExpr *b;
         } mem;
@@ -179,6 +191,8 @@ typedef enum {
     STMT_WHILE,     /* W cond { body } */
     STMT_WATCHDOG,  /* Wl max_iters cond { body } */
     STMT_FOR,       /* F var start end { body } */
+    STMT_REPEAT,    /* Rep count { body } */
+    STMT_SWITCH,    /* J expr { case { ... } ... _ { ... } } */
     STMT_BREAK,     /* B */
     STMT_CONTINUE,  /* K */
     STMT_HEAL,      /* H { try } { recover } */
@@ -188,8 +202,10 @@ typedef enum {
     STMT_PRINT_C,   /* Pc expr */
     STMT_PRINT_NL,  /* Pn */
     STMT_PRINT_S,   /* Ps "str" */
+    STMT_PRINT_B,   /* Pb ptr */
     STMT_STORE,     /* Q ptr idx val */
     STMT_STORE_B,   /* Qb ptr idx val */
+    STMT_MEMCPY,    /* Mc dst src len */
     STMT_EXIT,      /* Exit expr */
     STMT_EXPR       /* X expr */
 } ZaxStmtKind;
@@ -254,6 +270,13 @@ struct ZaxStmt {
             ZaxExpr *idx;
             ZaxExpr *val;
         } store;
+        struct {
+            ZaxExpr *val;
+            int64_t *case_vals;
+            ZaxStmtBlock *case_blks;
+            uint32_t case_count;
+            ZaxStmtBlock def_blk;
+        } switch_s;
         struct {
             ZaxExpr *expr;
         } expr_s;

@@ -73,11 +73,14 @@ make portable
 ### 2. Statements
 - `L <var> <expr>` — Declare local variable
 - `S <var> <expr>` — Assign local or `@G` global variable (auto-heals undeclared locals)
+- `+= <var> <expr>`, `-= <var> <expr>`, `*= <var> <expr>`, `++ <var>`, `-- <var>` — Compound in-place mutations
 - `R <expr>` — Return from function
 - `I <cond> { <then> }` or `I <cond> { <then> } { <else> }` — If / If-Else
+- `J <expr> { <v1> { ... } _ { ... } }` — Switch / jump-table dispatch
 - `W <cond> { <body> }` — While loop
 - `Wl <max_iters> <cond> { <body> }` — Watchdog while loop (traps with `E=3` if iterations exceed `<max_iters>`)
 - `F <var> <start> <end> { <body> }` — Counted loop (`start <= var < end`)
+- `Rep <count> { <body> }` — Repeat `<body>` `<count>` times
 - `B` / `K` — Break / Continue innermost loop
 - `H { <try> } { <heal> }` — Structured self-healing block (`E` holds fault code in `<heal>`)
 - `T <expr>` — Trigger fault with code `<expr>`
@@ -86,20 +89,22 @@ make portable
 - `Pc <expr>` — Print single ASCII character
 - `Pn` — Print newline
 - `Ps "<text>"` — Print string literal
+- `Pb <ptr>` — Print byte buffer `ptr`
 - `Q <ptr> <idx> <val>` — Bounds-checked 64-bit word store
 - `Qb <ptr> <idx> <val>` — Bounds-checked byte store
+- `Mc <dst> <src> <len>` — Bounds-checked byte copy (`E=2` on OOB)
 - `Exit <expr>` — Exit process immediately with `<expr>`
 - `X <expr>` — Evaluate expression and discard result
 
 ### 3. Expressions (Prefix, Fixed Arity)
-- **Literals & Builtins**: `<int>`, `<var>`, `E` (fault code), `Clk` (hardware tick counter), `Ri` (read int64 from stdin), `Rc` (read byte from stdin, `-1` on EOF)
+- **Literals & Builtins**: `<int>`, `<var>`, `E` (fault code), `Clk` (hardware tick counter), `Rnd` (64-bit PRNG), `Ri` (read int64 from stdin), `Rc` (read byte from stdin, `-1` on EOF)
 - **Arithmetic**: `+ a b`, `- a b`, `* a b`, `/ a b` (safe div-by-0), `% a b` (safe mod-by-0)
 - **Bitwise**: `& a b`, `| a b`, `^ a b`, `<< a b`, `>> a b`
 - **Comparison & Logic**: `= a b`, `!= a b`, `< a b`, `> a b`, `<= a b`, `>= a b`, `&& a b`, `|| a b`
 - **Unary**: `! a` (logical not), `~ a` (bitwise not), `_ a` (negate)
 - **Ternary**: `? <cond> <true_expr> <false_expr>`
 - **Math & Bit Intrinsics**: `Mn a b` (min), `Mx a b` (max), `Ab a` (abs), `Cl x lo hi` (clamp), `Pop a` (popcount), `Clz a` (leading zeros), `Ctz a` (trailing zeros)
-- **Heap Memory**: `M <words>` (alloc i64 array), `Mb <bytes>` (alloc byte buffer), `G <ptr> <idx>` (load i64), `Gb <ptr> <idx>` (load byte), `N <ptr>` (length)
+- **Heap Memory & Strings**: `M <words>` (alloc i64 array), `Mb <bytes>` (alloc byte buffer), `Sl "<text>"` (string literal buffer), `G <ptr> <idx>` (load i64), `Gb <ptr> <idx>` (load byte), `Me <a> <b>` (buffer equality), `N <ptr>` (length)
 - **Function Call**: `C <name>(<arg1> <arg2> ...)`
 
 ---

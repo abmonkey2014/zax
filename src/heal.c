@@ -89,6 +89,8 @@ static void heal_expr(ZaxArena *arena, ZaxProgram *prog, VarScope *scope,
         case EXPR_INT:
         case EXPR_ERR:
         case EXPR_CLK:
+        case EXPR_RND:
+        case EXPR_STRLIT:
         case EXPR_READ_I:
         case EXPR_READ_C:
             break;
@@ -127,6 +129,7 @@ static void heal_expr(ZaxArena *arena, ZaxProgram *prog, VarScope *scope,
         case EXPR_MAX:
         case EXPR_LOAD:
         case EXPR_LOAD_B:
+        case EXPR_MEMEQ:
             heal_expr(arena, prog, scope, e->u.mem.a, log);
             heal_expr(arena, prog, scope, e->u.mem.b, log);
             break;
@@ -223,9 +226,17 @@ static void heal_block(ZaxArena *arena, ZaxProgram *prog, VarScope *scope,
                 heal_block(arena, prog, scope, &s->u.while_s.body, log);
                 break;
             case STMT_WATCHDOG:
-                heal_expr(arena, prog, scope, s->u.while_s.max_iters, log);
+            case STMT_REPEAT:
+                if (s->kind == STMT_WATCHDOG) heal_expr(arena, prog, scope, s->u.while_s.max_iters, log);
                 heal_expr(arena, prog, scope, s->u.while_s.cond, log);
                 heal_block(arena, prog, scope, &s->u.while_s.body, log);
+                break;
+            case STMT_SWITCH:
+                heal_expr(arena, prog, scope, s->u.switch_s.val, log);
+                for (uint32_t c = 0; c < s->u.switch_s.case_count; c++) {
+                    heal_block(arena, prog, scope, &s->u.switch_s.case_blks[c], log);
+                }
+                heal_block(arena, prog, scope, &s->u.switch_s.def_blk, log);
                 break;
             case STMT_FOR:
                 heal_expr(arena, prog, scope, s->u.for_s.start, log);
@@ -252,10 +263,12 @@ static void heal_block(ZaxArena *arena, ZaxProgram *prog, VarScope *scope,
                 break;
             case STMT_PRINT_I:
             case STMT_PRINT_C:
+            case STMT_PRINT_B:
                 heal_expr(arena, prog, scope, s->u.print_i.val, log);
                 break;
             case STMT_STORE:
             case STMT_STORE_B:
+            case STMT_MEMCPY:
                 heal_expr(arena, prog, scope, s->u.store.ptr, log);
                 heal_expr(arena, prog, scope, s->u.store.idx, log);
                 heal_expr(arena, prog, scope, s->u.store.val, log);
@@ -393,6 +406,16 @@ static void emit_expr(StrBuf *sb, const ZaxExpr *e) {
         case EXPR_INT: sb_printf(sb, "%lld", (long long)e->u.ival); break;
         case EXPR_ERR: sb_append(sb, "E", 1); break;
         case EXPR_CLK: sb_append(sb, "Clk", 3); break;
+        case EXPR_RND: sb_append(sb, "Rnd", 3); break;
+        case EXPR_STRLIT:
+            sb_append(sb, "Sl \"", 4);
+            sb_append(sb, e->u.strlit.str, e->u.strlit.len);
+            sb_append(sb, "\"", 1);
+            break;
+        case EXPR_MEMEQ:
+            sb_append(sb, "Me ", 3);
+            emit_expr(sb, e->u.mem.a); sb_append(sb, " ", 1); emit_expr(sb, e->u.mem.b);
+            break;
         case EXPR_READ_I: sb_append(sb, "Ri", 2); break;
         case EXPR_READ_C: sb_append(sb, "Rc", 2); break;
         case EXPR_VAR: sb_append(sb, e->u.var.name, e->u.var.len); break;
@@ -507,6 +530,41 @@ static void emit_block(StrBuf *sb, const ZaxStmtBlock *blk, int indent) {
                 emit_expr(sb, s->u.while_s.cond);
                 sb_append(sb, " ", 1);
                 emit_block(sb, &s->u.while_s.body, indent + 2);
+                break;
+            case STMT_REPEAT:
+                sb_append(sb, "Rep ", 4);
+                emit_expr(sb, s->u.while_s.cond);
+                sb_append(sb, " ", 1);
+                emit_block(sb, &s->u.while_s.body, indent + 2);
+                break;
+            case STMT_SWITCH:
+                sb_append(sb, "J ", 2);
+                emit_expr(sb, s->u.switch_s.val);
+                sb_append(sb, " {\n", 3);
+                for (uint32_t c = 0; c < s->u.switch_s.case_count; c++) {
+                    for (int k = 0; k < indent + 4; k++) sb_append(sb, " ", 1);
+                    sb_printf(sb, "%lld ", (long long)s->u.switch_s.case_vals[c]);
+                    emit_block(sb, &s->u.switch_s.case_blks[c], indent + 4);
+                    sb_append(sb, "\n", 1);
+                }
+                if (s->u.switch_s.def_blk.count > 0) {
+                    for (int k = 0; k < indent + 4; k++) sb_append(sb, " ", 1);
+                    sb_append(sb, "_ ", 2);
+                    emit_block(sb, &s->u.switch_s.def_blk, indent + 4);
+                    sb_append(sb, "\n", 1);
+                }
+                for (int k = 0; k < indent + 2; k++) sb_append(sb, " ", 1);
+                sb_append(sb, "}", 1);
+                break;
+            case STMT_PRINT_B:
+                sb_append(sb, "Pb ", 3);
+                emit_expr(sb, s->u.print_i.val);
+                break;
+            case STMT_MEMCPY:
+                sb_append(sb, "Mc ", 3);
+                emit_expr(sb, s->u.store.ptr); sb_append(sb, " ", 1);
+                emit_expr(sb, s->u.store.idx); sb_append(sb, " ", 1);
+                emit_expr(sb, s->u.store.val);
                 break;
             case STMT_FOR:
                 sb_append(sb, "F ", 2);

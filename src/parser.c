@@ -31,11 +31,14 @@ static bool is_stmt_start(const ZaxToken *t) {
     if (t->kind != TOK_IDENT) return false;
     return tok_eq(t, "L") || tok_eq(t, "S") || tok_eq(t, "R") ||
            tok_eq(t, "I") || tok_eq(t, "W") || tok_eq(t, "Wl") ||
-           tok_eq(t, "F") || tok_eq(t, "B") || tok_eq(t, "K") ||
+           tok_eq(t, "F") || tok_eq(t, "Rep") || tok_eq(t, "J") ||
+           tok_eq(t, "B") || tok_eq(t, "K") ||
            tok_eq(t, "H") || tok_eq(t, "T") || tok_eq(t, "A") ||
            tok_eq(t, "P") || tok_eq(t, "Pc") || tok_eq(t, "Pn") ||
-           tok_eq(t, "Ps") || tok_eq(t, "Q") || tok_eq(t, "Qb") ||
-           tok_eq(t, "Exit") || tok_eq(t, "X");
+           tok_eq(t, "Ps") || tok_eq(t, "Pb") || tok_eq(t, "Q") || tok_eq(t, "Qb") ||
+           tok_eq(t, "Mc") || tok_eq(t, "Exit") || tok_eq(t, "X") ||
+           t->kind == TOK_PLUSEQ || t->kind == TOK_MINUSEQ || t->kind == TOK_MULEQ ||
+           t->kind == TOK_INC || t->kind == TOK_DEC;
 }
 
 static ZaxExpr *make_int_expr(Parser *p, int64_t val, uint32_t line, uint32_t col) {
@@ -115,15 +118,34 @@ static ZaxExpr *parse_expr(Parser *p) {
         return e;
     }
 
-    if (tok_eq(t, "E") || tok_eq(t, "Clk") || tok_eq(t, "Ri") || tok_eq(t, "Rc")) {
+    if (tok_eq(t, "E") || tok_eq(t, "Clk") || tok_eq(t, "Rnd") || tok_eq(t, "Ri") || tok_eq(t, "Rc")) {
         advance(p);
         ZaxExpr *e = (ZaxExpr *)zax_arena_alloc(p->arena, sizeof(ZaxExpr));
         if (tok_eq(t, "E")) e->kind = EXPR_ERR;
         else if (tok_eq(t, "Clk")) e->kind = EXPR_CLK;
+        else if (tok_eq(t, "Rnd")) e->kind = EXPR_RND;
         else if (tok_eq(t, "Ri")) e->kind = EXPR_READ_I;
         else e->kind = EXPR_READ_C;
         e->line = t->line;
         e->col = t->col;
+        return e;
+    }
+
+    if (tok_eq(t, "Sl")) {
+        advance(p);
+        ZaxExpr *e = (ZaxExpr *)zax_arena_alloc(p->arena, sizeof(ZaxExpr));
+        e->kind = EXPR_STRLIT;
+        e->line = t->line;
+        e->col = t->col;
+        const ZaxToken *st = peek(p);
+        if (st->kind == TOK_STR) {
+            e->u.strlit.str = st->ptr;
+            e->u.strlit.len = st->len;
+            advance(p);
+        } else {
+            e->u.strlit.str = "";
+            e->u.strlit.len = 0;
+        }
         return e;
     }
 
@@ -173,10 +195,10 @@ static ZaxExpr *parse_expr(Parser *p) {
         return e;
     }
 
-    if (tok_eq(t, "G") || tok_eq(t, "Gb")) {
+    if (tok_eq(t, "G") || tok_eq(t, "Gb") || tok_eq(t, "Me")) {
         advance(p);
         ZaxExpr *e = (ZaxExpr *)zax_arena_alloc(p->arena, sizeof(ZaxExpr));
-        e->kind = tok_eq(t, "G") ? EXPR_LOAD : EXPR_LOAD_B;
+        e->kind = tok_eq(t, "G") ? EXPR_LOAD : (tok_eq(t, "Gb") ? EXPR_LOAD_B : EXPR_MEMEQ);
         e->line = t->line;
         e->col = t->col;
         e->u.mem.a = parse_expr(p);
@@ -406,6 +428,87 @@ static ZaxStmtBlock parse_block(Parser *p) {
                 zax_heal_log_add(p->arena, p->log, HEAL_STRUCTURAL, st->line, st->col,
                                  "<missing>", "\"\"", "synthesized missing string literal");
             }
+            block_push(p->arena, &blk, s);
+        } else if (t->kind == TOK_PLUSEQ || t->kind == TOK_MINUSEQ || t->kind == TOK_MULEQ ||
+                   t->kind == TOK_INC || t->kind == TOK_DEC) {
+            /* Desugar += x e -> S x (+ x e), ++ x -> S x (+ x 1) */
+            ZaxTokKind opk = t->kind;
+            advance(p);
+            const ZaxToken *v = peek(p);
+            const char *vname = "_v";
+            uint32_t vlen = 2;
+            if (v->kind == TOK_IDENT) {
+                vname = zax_arena_strdup(p->arena, v->ptr, v->len);
+                vlen = v->len;
+                advance(p);
+            }
+            ZaxExpr *lhs = (ZaxExpr *)zax_arena_alloc(p->arena, sizeof(ZaxExpr));
+            lhs->kind = EXPR_VAR; lhs->line = t->line; lhs->col = t->col;
+            lhs->u.var.name = vname; lhs->u.var.len = vlen;
+
+            ZaxExpr *rhs = (opk == TOK_INC || opk == TOK_DEC)
+                ? make_int_expr(p, 1, t->line, t->col)
+                : parse_expr(p);
+
+            ZaxExpr *bin = (ZaxExpr *)zax_arena_alloc(p->arena, sizeof(ZaxExpr));
+            bin->kind = EXPR_BINOP; bin->line = t->line; bin->col = t->col;
+            bin->u.bin.op = (opk == TOK_PLUSEQ || opk == TOK_INC) ? TOK_PLUS
+                          : (opk == TOK_MULEQ ? TOK_MUL : TOK_MINUS);
+            bin->u.bin.lhs = lhs;
+            bin->u.bin.rhs = rhs;
+
+            s->kind = STMT_SET;
+            s->u.assign.name = vname;
+            s->u.assign.len = vlen;
+            s->u.assign.val = bin;
+            block_push(p->arena, &blk, s);
+        } else if (tok_eq(t, "Rep")) {
+            s->kind = STMT_REPEAT;
+            advance(p);
+            s->u.while_s.cond = parse_expr(p); /* count */
+            s->u.while_s.body = parse_block(p);
+            block_push(p->arena, &blk, s);
+        } else if (tok_eq(t, "J")) {
+            s->kind = STMT_SWITCH;
+            advance(p);
+            s->u.switch_s.val = parse_expr(p);
+            if (peek(p)->kind == TOK_LBRACE) advance(p);
+            int64_t cvals[64];
+            ZaxStmtBlock cblks[64];
+            uint32_t ccnt = 0;
+            while (peek(p)->kind != TOK_RBRACE && peek(p)->kind != TOK_EOF && peek(p)->kind != TOK_AT_F) {
+                if (peek(p)->kind == TOK_NEG) {
+                    advance(p);
+                    s->u.switch_s.def_blk = parse_block(p);
+                } else if (peek(p)->kind == TOK_INT) {
+                    int64_t cv = peek(p)->ival;
+                    advance(p);
+                    ZaxStmtBlock cb = parse_block(p);
+                    if (ccnt < 64) { cvals[ccnt] = cv; cblks[ccnt] = cb; ccnt++; }
+                } else {
+                    advance(p);
+                }
+            }
+            if (peek(p)->kind == TOK_RBRACE) advance(p);
+            s->u.switch_s.case_count = ccnt;
+            if (ccnt > 0) {
+                s->u.switch_s.case_vals = (int64_t *)zax_arena_alloc(p->arena, ccnt * sizeof(int64_t));
+                s->u.switch_s.case_blks = (ZaxStmtBlock *)zax_arena_alloc(p->arena, ccnt * sizeof(ZaxStmtBlock));
+                memcpy(s->u.switch_s.case_vals, cvals, ccnt * sizeof(int64_t));
+                memcpy(s->u.switch_s.case_blks, cblks, ccnt * sizeof(ZaxStmtBlock));
+            }
+            block_push(p->arena, &blk, s);
+        } else if (tok_eq(t, "Pb")) {
+            s->kind = STMT_PRINT_B;
+            advance(p);
+            s->u.print_i.val = parse_expr(p);
+            block_push(p->arena, &blk, s);
+        } else if (tok_eq(t, "Mc")) {
+            s->kind = STMT_MEMCPY;
+            advance(p);
+            s->u.store.ptr = parse_expr(p);
+            s->u.store.idx = parse_expr(p);
+            s->u.store.val = parse_expr(p);
             block_push(p->arena, &blk, s);
         } else if (tok_eq(t, "Q") || tok_eq(t, "Qb")) {
             s->kind = tok_eq(t, "Q") ? STMT_STORE : STMT_STORE_B;

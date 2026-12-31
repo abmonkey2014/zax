@@ -450,9 +450,15 @@ static void collect_locals_block(CG *cg, const ZaxStmtBlock *blk, uint32_t *h_co
             collect_locals_block(cg, &s->u.if_s.else_blk, h_count, hidden_count);
         } else if (s->kind == STMT_WHILE) {
             collect_locals_block(cg, &s->u.while_s.body, h_count, hidden_count);
-        } else if (s->kind == STMT_WATCHDOG) {
+        } else if (s->kind == STMT_WATCHDOG || s->kind == STMT_REPEAT) {
             (*hidden_count)++;
             collect_locals_block(cg, &s->u.while_s.body, h_count, hidden_count);
+        } else if (s->kind == STMT_SWITCH) {
+            (*hidden_count)++; /* switch value slot */
+            for (uint32_t c = 0; c < s->u.switch_s.case_count; c++) {
+                collect_locals_block(cg, &s->u.switch_s.case_blks[c], h_count, hidden_count);
+            }
+            collect_locals_block(cg, &s->u.switch_s.def_blk, h_count, hidden_count);
         } else if (s->kind == STMT_FOR) {
             get_or_add_local(cg, s->u.for_s.var, s->u.for_s.var_len);
             (*hidden_count)++;
@@ -488,6 +494,80 @@ static void gen_expr(CG *cg, const ZaxExpr *e) {
         case EXPR_CLK:
             emit32(cg, 0xD53BE020u); /* MRS X0, CNTVCT_EL0 */
             break;
+        case EXPR_RND:
+            /* Fast splitmix64 mix on CNTVCT_EL0 */
+            emit32(cg, 0xD53BE020u); /* MRS X0, CNTVCT_EL0 */
+            emit_mov_imm64(cg, X9, 0x9E3779B97F4A7C15ULL);
+            emit32(cg, 0x8B090000u); /* ADD X0, X0, X9 */
+            emit32(cg, 0xD35ED009u); /* LSR X9, X0, #30 */
+            emit32(cg, 0xCA090000u); /* EOR X0, X0, X9 */
+            emit_mov_imm64(cg, X9, 0xBF58476D1CE4E5B9ULL);
+            emit32(cg, 0x9B097C00u); /* MUL X0, X0, X9 */
+            emit32(cg, 0xD35BD009u); /* LSR X9, X0, #27 */
+            emit32(cg, 0xCA090000u); /* EOR X0, X0, X9 */
+            break;
+        case EXPR_STRLIT: {
+            uint32_t slen = e->u.strlit.len;
+            uint32_t l_str = new_label(cg);
+            uint32_t l_after = new_label(cg);
+            emit_mov_imm64(cg, X0, slen);
+            emit_bl_offset(cg, cg->helper_alloc_b);
+            emit_push(cg, X0); /* dst ptr */
+            emit_adr_label(cg, X1, l_str); /* src ptr */
+            emit_mov_imm64(cg, X2, 0); /* idx */
+            uint32_t l_cp = new_label(cg);
+            uint32_t l_cp_done = new_label(cg);
+            bind_label(cg, l_cp);
+            emit_mov_imm64(cg, X9, slen);
+            emit32(cg, 0xEB09005Fu); /* CMP X2, X9 */
+            emit_bcond(cg, COND_GE, l_cp_done);
+            emit32(cg, 0x38626829u); /* LDRB W9, [X1, X2] */
+            emit32(cg, 0x38226809u); /* STRB W9, [X0, X2] */
+            emit_add_imm(cg, X2, X2, 1);
+            emit_b(cg, l_cp);
+            bind_label(cg, l_cp_done);
+            emit_pop(cg, X0);
+            emit_b(cg, l_after);
+            bind_label(cg, l_str);
+            emit_bytes(cg, e->u.strlit.str, slen);
+            while (cg->buf->code_len & 3) {
+                uint8_t z = 0;
+                emit_bytes(cg, &z, 1);
+            }
+            bind_label(cg, l_after);
+            break;
+        }
+        case EXPR_MEMEQ: {
+            gen_expr(cg, e->u.mem.a); emit_push(cg, X0);
+            gen_expr(cg, e->u.mem.b); emit_mov_reg(cg, X1, X0);
+            emit_pop(cg, X0);
+            /* X0 = a, X1 = b */
+            uint32_t l_false = new_label(cg), l_true = new_label(cg), l_done = new_label(cg);
+            emit_cbz(cg, X0, l_false);
+            emit_cbz(cg, X1, l_false);
+            emit32(cg, 0xF85F8002u); /* LDUR X2, [X0, #-8] */
+            emit32(cg, 0xF85F8023u); /* LDUR X3, [X1, #-8] */
+            emit32(cg, 0xEB03005Fu); /* CMP X2, X3 */
+            emit_bcond(cg, COND_NE, l_false);
+            emit_mov_imm64(cg, X3, 0); /* idx = 0 */
+            uint32_t l_lp = new_label(cg);
+            bind_label(cg, l_lp);
+            emit32(cg, 0xEB02007Fu); /* CMP X3, X2 */
+            emit_bcond(cg, COND_GE, l_true);
+            emit32(cg, 0x38636809u); /* LDRB W9, [X0, X3] */
+            emit32(cg, 0x3863682Au); /* LDRB W10, [X1, X3] */
+            emit32(cg, 0xEB0A013Fu); /* CMP X9, X10 */
+            emit_bcond(cg, COND_NE, l_false);
+            emit_add_imm(cg, X3, X3, 1);
+            emit_b(cg, l_lp);
+            bind_label(cg, l_true);
+            emit_mov_imm64(cg, X0, 1);
+            emit_b(cg, l_done);
+            bind_label(cg, l_false);
+            emit_mov_imm64(cg, X0, 0);
+            bind_label(cg, l_done);
+            break;
+        }
         case EXPR_READ_C:
             emit_bl_offset(cg, cg->helper_read_c);
             break;
@@ -834,6 +914,98 @@ static void gen_block(CG *cg, const ZaxStmtBlock *blk, int32_t *heal_off_cursor,
                 if (cg->loop_depth > 0) cg->loop_depth--;
                 break;
             }
+            case STMT_REPEAT: {
+                int32_t roff = *hidden_cursor;
+                *hidden_cursor -= 8;
+                gen_expr(cg, s->u.while_s.cond);
+                emit_store_fp(cg, X0, roff);
+                uint32_t l_top = new_label(cg), l_cont = new_label(cg), l_end = new_label(cg);
+                if (cg->loop_depth < 32) {
+                    cg->loop_cont[cg->loop_depth] = l_cont;
+                    cg->loop_break[cg->loop_depth] = l_end;
+                    cg->loop_depth++;
+                }
+                bind_label(cg, l_top);
+                emit_load_fp(cg, X0, roff);
+                emit32(cg, 0xF100001Fu); /* CMP X0, #0 */
+                emit_bcond(cg, COND_LE, l_end);
+                gen_block(cg, &s->u.while_s.body, heal_off_cursor, hidden_cursor);
+                bind_label(cg, l_cont);
+                emit_load_fp(cg, X0, roff);
+                emit_sub_imm(cg, X0, X0, 1);
+                emit_store_fp(cg, X0, roff);
+                emit_b(cg, l_top);
+                bind_label(cg, l_end);
+                if (cg->loop_depth > 0) cg->loop_depth--;
+                break;
+            }
+            case STMT_SWITCH: {
+                int32_t soff = *hidden_cursor;
+                *hidden_cursor -= 8;
+                gen_expr(cg, s->u.switch_s.val);
+                emit_store_fp(cg, X0, soff);
+                uint32_t l_end = new_label(cg);
+                uint32_t *clbls = (uint32_t *)zax_arena_alloc(cg->arena, (s->u.switch_s.case_count + 1) * sizeof(uint32_t));
+                for (uint32_t c = 0; c < s->u.switch_s.case_count; c++) {
+                    clbls[c] = new_label(cg);
+                    emit_load_fp(cg, X0, soff);
+                    emit_mov_imm64(cg, X1, (uint64_t)s->u.switch_s.case_vals[c]);
+                    emit32(cg, 0xEB01001Fu); /* CMP X0, X1 */
+                    emit_bcond(cg, COND_EQ, clbls[c]);
+                }
+                gen_block(cg, &s->u.switch_s.def_blk, heal_off_cursor, hidden_cursor);
+                emit_b(cg, l_end);
+                for (uint32_t c = 0; c < s->u.switch_s.case_count; c++) {
+                    bind_label(cg, clbls[c]);
+                    gen_block(cg, &s->u.switch_s.case_blks[c], heal_off_cursor, hidden_cursor);
+                    emit_b(cg, l_end);
+                }
+                bind_label(cg, l_end);
+                break;
+            }
+            case STMT_PRINT_B: {
+                gen_expr(cg, s->u.print_i.val);
+                uint32_t l_skip = new_label(cg);
+                emit_cbz(cg, X0, l_skip);
+                emit32(cg, 0xF85F8001u); /* LDUR X1, [X0, #-8] */
+                emit_bl_offset(cg, cg->helper_print_s);
+                bind_label(cg, l_skip);
+                break;
+            }
+            case STMT_MEMCPY: {
+                gen_expr(cg, s->u.store.ptr); emit_push(cg, X0); /* dst */
+                gen_expr(cg, s->u.store.idx); emit_push(cg, X0); /* src */
+                gen_expr(cg, s->u.store.val); emit_mov_reg(cg, X2, X0); /* len */
+                emit_pop(cg, X1); /* src */
+                emit_pop(cg, X0); /* dst */
+                uint32_t l_oob = new_label(cg), l_done = new_label(cg);
+                emit_cbz(cg, X0, l_oob);
+                emit_cbz(cg, X1, l_oob);
+                emit32(cg, 0xF100005Fu); /* CMP X2, #0 */
+                emit_bcond(cg, COND_LT, l_oob);
+                emit32(cg, 0xF85F8009u); /* LDUR X9, [X0, #-8] */
+                emit32(cg, 0xEB09005Fu); /* CMP X2, X9 */
+                emit_bcond(cg, COND_GT, l_oob);
+                emit32(cg, 0xF85F8029u); /* LDUR X9, [X1, #-8] */
+                emit32(cg, 0xEB09005Fu); /* CMP X2, X9 */
+                emit_bcond(cg, COND_GT, l_oob);
+                emit_mov_imm64(cg, X3, 0);
+                uint32_t l_mc = new_label(cg);
+                bind_label(cg, l_mc);
+                emit32(cg, 0xEB02007Fu); /* CMP X3, X2 */
+                emit_bcond(cg, COND_GE, l_done);
+                emit32(cg, 0x38636829u); /* LDRB W9, [X1, X3] */
+                emit32(cg, 0x38236809u); /* STRB W9, [X0, X3] */
+                emit_add_imm(cg, X3, X3, 1);
+                emit_b(cg, l_mc);
+                bind_label(cg, l_oob);
+                emit_mov_imm64(cg, X0, 2);
+                emit_bl_offset(cg, cg->helper_trap);
+                bind_label(cg, l_done);
+                break;
+            }
+                if (cg->loop_depth > 0) emit_b(cg, cg->loop_break[cg->loop_depth - 1]);
+                break;
             case STMT_BREAK:
                 if (cg->loop_depth > 0) emit_b(cg, cg->loop_break[cg->loop_depth - 1]);
                 break;
