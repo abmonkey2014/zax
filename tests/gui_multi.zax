@@ -1,0 +1,31 @@
+@F main 0 i {
+  ; Open 2 simultaneous native windows
+  L w1 Win 400 260 Sl "ZAX Window 1"
+  L w2 Win 360 220 Sl "ZAX Window 2"
+
+  ; Draw frames on both windows
+  L frame 0
+  Wl 10 Wpoll {
+    Wcls w1 0x101824
+    Wrect w1 + 20 * frame 8 60 60 60 0x38BDF8
+    Wline w1 10 200 390 200 0xF472B6
+    Wtext w1 20 20 0xFFFFFF Sl "ZAX MULTI-WINDOW"
+    Wflip w1
+
+    I Wopen w2 {
+      Wcls w2 0x1E1B2E
+      Wrect w2 40 40 100 80 0x34D399
+      Wtext w2 20 150 0xFDE047 Sl "WINDOW 2"
+      Wflip w2
+    }
+
+    ++ frame
+    I >= frame 5 { B }
+  }
+
+  Wclose w2
+  Wclose w1
+  Ps "gui_multi_ok="
+  P frame
+  R 0
+}

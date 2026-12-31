@@ -1,5 +1,6 @@
 #import "ZaxCompiler.h"
 #include "zax.h"
+#include "zax_gui.h"
 #include <sys/mman.h>
 #include <pthread.h>
 #include <libkern/OSCacheControl.h>
@@ -53,9 +54,9 @@ static const char *heal_kind_str(ZaxHealKind k) {
     pthread_jit_write_protect_np(1);
     sys_icache_invalidate(mem, codeBuf->code_len);
 
-    typedef int64_t (*ZaxEntryFn)(void);
+    typedef int64_t (*ZaxEntryFn)(const ZaxGuiVTable *);
     ZaxEntryFn fn = (ZaxEntryFn)((uint8_t *)mem + codeBuf->entry_offset);
-    int64_t rc = fn();
+    int64_t rc = fn(zax_gui_get_vtable());
 
     munmap(mem, mapSize);
     return rc;

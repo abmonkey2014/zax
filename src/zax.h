@@ -138,7 +138,14 @@ typedef enum {
     EXPR_LOAD,      /* G <ptr> <idx> */
     EXPR_LOAD_B,    /* Gb <ptr> <idx> */
     EXPR_MEMEQ,     /* Me a b */
-    EXPR_LEN        /* N <ptr> */
+    EXPR_LEN,       /* N <ptr> */
+    EXPR_WIN_CREATE,/* Win w h title_buf */
+    EXPR_WIN_POLL,  /* Wpoll */
+    EXPR_WIN_OPEN,  /* Wopen id */
+    EXPR_WIN_KEY,   /* Wkey id */
+    EXPR_WIN_MX,    /* Wmx id */
+    EXPR_WIN_MY,    /* Wmy id */
+    EXPR_WIN_MB     /* Wmb id */
 } ZaxExprKind;
 
 typedef struct ZaxExpr ZaxExpr;
@@ -180,6 +187,9 @@ struct ZaxExpr {
             ZaxExpr *a;
             ZaxExpr *b;
         } mem;
+        struct {
+            ZaxExpr *args[6];
+        } gui;
     } u;
 };
 
@@ -206,6 +216,13 @@ typedef enum {
     STMT_STORE,     /* Q ptr idx val */
     STMT_STORE_B,   /* Qb ptr idx val */
     STMT_MEMCPY,    /* Mc dst src len */
+    STMT_WIN_CLOSE, /* Wclose id */
+    STMT_WIN_CLS,   /* Wcls id rgb */
+    STMT_WIN_PIX,   /* Wpix id x y rgb */
+    STMT_WIN_RECT,  /* Wrect id x y w h rgb */
+    STMT_WIN_LINE,  /* Wline id x0 y0 x1 y1 rgb */
+    STMT_WIN_TEXT,  /* Wtext id x y rgb str_buf */
+    STMT_WIN_FLIP,  /* Wflip id */
     STMT_EXIT,      /* Exit expr */
     STMT_EXPR       /* X expr */
 } ZaxStmtKind;
@@ -277,6 +294,9 @@ struct ZaxStmt {
             uint32_t case_count;
             ZaxStmtBlock def_blk;
         } switch_s;
+        struct {
+            ZaxExpr *args[6];
+        } gui_s;
         struct {
             ZaxExpr *expr;
         } expr_s;

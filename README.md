@@ -4,7 +4,8 @@
 
 ZAX is intentionally designed **for AIs to read, write, and self-heal at maximum speed**—not for human readability.
 
-> **For AI Agents**: Read [`AI_INSTRUCTIONS.md`](AI_INSTRUCTIONS.md) for the exact generation rules, opcode table, and compile-heal-verify loop.
+> **For AI Agents**: Read [`AI_INSTRUCTIONS.md`](AI_INSTRUCTIONS.md) for the exact generation rules, opcode table, and compile-heal-verify loop.  
+> **Project Handoff**: See [`HANDOFF.md`](HANDOFF.md) for architecture details, ABI notes, and next steps.
 
 ---
 
@@ -105,6 +106,9 @@ make portable
 - **Ternary**: `? <cond> <true_expr> <false_expr>`
 - **Math & Bit Intrinsics**: `Mn a b` (min), `Mx a b` (max), `Ab a` (abs), `Cl x lo hi` (clamp), `Pop a` (popcount), `Clz a` (leading zeros), `Ctz a` (trailing zeros)
 - **Heap Memory & Strings**: `M <words>` (alloc i64 array), `Mb <bytes>` (alloc byte buffer), `Sl "<text>"` (string literal buffer), `G <ptr> <idx>` (load i64), `Gb <ptr> <idx>` (load byte), `Me <a> <b>` (buffer equality), `N <ptr>` (length)
+- **Cross-Platform Multi-Window GUI** (Cocoa on macOS, X11 on Linux, Win32 on Windows):
+  - `Win <w> <h> <title_buf>` -> `win_id` (`1..16`), `Wclose <id>`, `Wpoll` -> `1|0`, `Wopen <id>`, `Wkey <id>`, `Wmx <id>`, `Wmy <id>`, `Wmb <id>`
+  - `Wcls <id> <rgb>`, `Wpix <id> <x> <y> <rgb>`, `Wrect <id> <x> <y> <w> <h> <rgb>`, `Wline <id> <x0> <y0> <x1> <y1> <rgb>`, `Wtext <id> <x> <y> <rgb> <str_buf>`, `Wflip <id>`
 - **Function Call**: `C <name>(<arg1> <arg2> ...)`
 
 ---

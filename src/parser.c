@@ -37,6 +37,9 @@ static bool is_stmt_start(const ZaxToken *t) {
            tok_eq(t, "P") || tok_eq(t, "Pc") || tok_eq(t, "Pn") ||
            tok_eq(t, "Ps") || tok_eq(t, "Pb") || tok_eq(t, "Q") || tok_eq(t, "Qb") ||
            tok_eq(t, "Mc") || tok_eq(t, "Exit") || tok_eq(t, "X") ||
+           tok_eq(t, "Wclose") || tok_eq(t, "Wcls") || tok_eq(t, "Wpix") ||
+           tok_eq(t, "Wrect") || tok_eq(t, "Wline") || tok_eq(t, "Wtext") ||
+           tok_eq(t, "Wflip") ||
            t->kind == TOK_PLUSEQ || t->kind == TOK_MINUSEQ || t->kind == TOK_MULEQ ||
            t->kind == TOK_INC || t->kind == TOK_DEC;
 }
@@ -115,6 +118,36 @@ static ZaxExpr *parse_expr(Parser *p) {
         e->col = t->col;
         e->u.un.op = t->kind;
         e->u.un.sub = parse_expr(p);
+        return e;
+    }
+
+    if (tok_eq(t, "Wpoll")) {
+        advance(p);
+        ZaxExpr *e = (ZaxExpr *)zax_arena_alloc(p->arena, sizeof(ZaxExpr));
+        e->kind = EXPR_WIN_POLL; e->line = t->line; e->col = t->col;
+        return e;
+    }
+
+    if (tok_eq(t, "Wopen") || tok_eq(t, "Wkey") || tok_eq(t, "Wmx") || tok_eq(t, "Wmy") || tok_eq(t, "Wmb")) {
+        advance(p);
+        ZaxExpr *e = (ZaxExpr *)zax_arena_alloc(p->arena, sizeof(ZaxExpr));
+        if (tok_eq(t, "Wopen")) e->kind = EXPR_WIN_OPEN;
+        else if (tok_eq(t, "Wkey")) e->kind = EXPR_WIN_KEY;
+        else if (tok_eq(t, "Wmx")) e->kind = EXPR_WIN_MX;
+        else if (tok_eq(t, "Wmy")) e->kind = EXPR_WIN_MY;
+        else e->kind = EXPR_WIN_MB;
+        e->line = t->line; e->col = t->col;
+        e->u.gui.args[0] = parse_expr(p);
+        return e;
+    }
+
+    if (tok_eq(t, "Win")) {
+        advance(p);
+        ZaxExpr *e = (ZaxExpr *)zax_arena_alloc(p->arena, sizeof(ZaxExpr));
+        e->kind = EXPR_WIN_CREATE; e->line = t->line; e->col = t->col;
+        e->u.gui.args[0] = parse_expr(p);
+        e->u.gui.args[1] = parse_expr(p);
+        e->u.gui.args[2] = parse_expr(p);
         return e;
     }
 
@@ -502,6 +535,33 @@ static ZaxStmtBlock parse_block(Parser *p) {
             s->kind = STMT_PRINT_B;
             advance(p);
             s->u.print_i.val = parse_expr(p);
+            block_push(p->arena, &blk, s);
+        } else if (tok_eq(t, "Wclose") || tok_eq(t, "Wflip")) {
+            s->kind = tok_eq(t, "Wclose") ? STMT_WIN_CLOSE : STMT_WIN_FLIP;
+            advance(p);
+            s->u.gui_s.args[0] = parse_expr(p);
+            block_push(p->arena, &blk, s);
+        } else if (tok_eq(t, "Wcls")) {
+            s->kind = STMT_WIN_CLS;
+            advance(p);
+            s->u.gui_s.args[0] = parse_expr(p);
+            s->u.gui_s.args[1] = parse_expr(p);
+            block_push(p->arena, &blk, s);
+        } else if (tok_eq(t, "Wpix")) {
+            s->kind = STMT_WIN_PIX;
+            advance(p);
+            for (int a = 0; a < 4; a++) s->u.gui_s.args[a] = parse_expr(p);
+            block_push(p->arena, &blk, s);
+        } else if (tok_eq(t, "Wrect")) {
+            s->kind = STMT_WIN_RECT;
+            advance(p);
+            for (int a = 0; a < 6; a++) s->u.gui_s.args[a] = parse_expr(p);
+            block_push(p->arena, &blk, s);
+        } else if (tok_eq(t, "Wline") || tok_eq(t, "Wtext")) {
+            s->kind = tok_eq(t, "Wline") ? STMT_WIN_LINE : STMT_WIN_TEXT;
+            advance(p);
+            int n = (s->kind == STMT_WIN_LINE) ? 6 : 5;
+            for (int a = 0; a < n; a++) s->u.gui_s.args[a] = parse_expr(p);
             block_push(p->arena, &blk, s);
         } else if (tok_eq(t, "Mc")) {
             s->kind = STMT_MEMCPY;

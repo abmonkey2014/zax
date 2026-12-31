@@ -76,6 +76,9 @@
   - `Me <a> <b>` — Buffer equality (`1` if `N(a)==N(b)` and bytes match, else `0`)
   - `N <ptr>` — Buffer length (`0` if null)
 - **Calls**: `C <fn>(<arg1> <arg2> ...)`
+- **Multi-Window GUI**:
+  - `Win <w> <h> <title_buf>` (create window, returns `id`), `Wclose <id>`, `Wpoll` (`1` while any window open), `Wopen <id>`, `Wkey <id>`, `Wmx <id>`, `Wmy <id>`, `Wmb <id>`
+  - `Wcls <id> <rgb>`, `Wpix <id> <x> <y> <rgb>`, `Wrect <id> <x> <y> <w> <h> <rgb>`, `Wline <id> <x0> <y0> <x1> <y1> <rgb>`, `Wtext <id> <x> <y> <rgb> <str_buf>`, `Wflip <id>`
 
 ---
 

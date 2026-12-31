@@ -455,6 +455,28 @@ static int find_fn_idx(const ZaxProgram *prog, const char *name, uint32_t len) {
     return -1;
 }
 
+static void emit_x64_gui_call(X64CG *cg, int slot, int nargs) {
+    uint32_t lno = new_lbl(cg), ld = new_lbl(cg);
+    /* test r15, r15; jz lno */
+    e8(cg, 0x4D); e8(cg, 0x85); e8(cg, 0xFF);
+    emit_jcc(cg, CC_E, lno);
+    static const uint8_t pop_regs[6][2] = {
+        {0x5F, 0}, {0x5E, 0}, {0x5A, 0}, {0x59, 0}, {0x41, 0x58}, {0x41, 0x59}
+    };
+    for (int i = nargs - 1; i >= 0; i--) {
+        if (pop_regs[i][0] == 0x41) { e8(cg, 0x41); e8(cg, pop_regs[i][1]); }
+        else e8(cg, pop_regs[i][0]);
+    }
+    /* mov rax, [r15 + slot*8]; call rax */
+    e8(cg, 0x49); e8(cg, 0x8B); e8(cg, 0x47); e8(cg, (uint8_t)(slot * 8));
+    e8(cg, 0xFF); e8(cg, 0xD0);
+    emit_jmp(cg, ld);
+    bind_lbl(cg, lno);
+    for (int i = nargs - 1; i >= 0; i--) e8(cg, 0x58);
+    e8(cg, 0x31); e8(cg, 0xC0);
+    bind_lbl(cg, ld);
+}
+
 static void gen_x64_expr(X64CG *cg, const ZaxExpr *e) {
     switch (e->kind) {
         case EXPR_INT:
@@ -733,6 +755,38 @@ static void gen_x64_expr(X64CG *cg, const ZaxExpr *e) {
             emit_call_off(cg, cg->helper_trap);
             e8(cg, 0x31); e8(cg, 0xC0);
             bind_lbl(cg, ld);
+            break;
+        }
+        case EXPR_WIN_POLL:
+            emit_x64_gui_call(cg, 2, 0);
+            break;
+        case EXPR_WIN_OPEN:
+        case EXPR_WIN_KEY:
+        case EXPR_WIN_MX:
+        case EXPR_WIN_MY:
+        case EXPR_WIN_MB: {
+            gen_x64_expr(cg, e->u.gui.args[0]);
+            e8(cg, 0x50);
+            int slot = (e->kind == EXPR_WIN_OPEN) ? 3
+                     : (e->kind == EXPR_WIN_KEY)  ? 4
+                     : (e->kind == EXPR_WIN_MX)   ? 5
+                     : (e->kind == EXPR_WIN_MY)   ? 6 : 7;
+            emit_x64_gui_call(cg, slot, 1);
+            break;
+        }
+        case EXPR_WIN_CREATE: {
+            gen_x64_expr(cg, e->u.gui.args[0]); e8(cg, 0x50);
+            gen_x64_expr(cg, e->u.gui.args[1]); e8(cg, 0x50);
+            gen_x64_expr(cg, e->u.gui.args[2]); e8(cg, 0x50);
+            uint32_t ln = new_lbl(cg), ld = new_lbl(cg);
+            e8(cg, 0x48); e8(cg, 0x85); e8(cg, 0xC0); emit_jcc(cg, CC_E, ln);
+            e8(cg, 0x48); e8(cg, 0x8B); e8(cg, 0x40); e8(cg, 0xF8);
+            emit_jmp(cg, ld);
+            bind_lbl(cg, ln);
+            e8(cg, 0x31); e8(cg, 0xC0);
+            bind_lbl(cg, ld);
+            e8(cg, 0x50);
+            emit_x64_gui_call(cg, 0, 4);
             break;
         }
         case EXPR_CALL: {
@@ -1061,6 +1115,40 @@ static void gen_x64_blk(X64CG *cg, const ZaxStmtBlock *blk, int32_t *hfc, int32_
                 bind_lbl(cg, ld);
                 break;
             }
+            case STMT_WIN_CLOSE:
+            case STMT_WIN_FLIP:
+                gen_x64_expr(cg, s->u.gui_s.args[0]);
+                e8(cg, 0x50);
+                emit_x64_gui_call(cg, s->kind == STMT_WIN_CLOSE ? 1 : 13, 1);
+                break;
+            case STMT_WIN_CLS:
+                gen_x64_expr(cg, s->u.gui_s.args[0]); e8(cg, 0x50);
+                gen_x64_expr(cg, s->u.gui_s.args[1]); e8(cg, 0x50);
+                emit_x64_gui_call(cg, 8, 2);
+                break;
+            case STMT_WIN_PIX:
+                for (int a = 0; a < 4; a++) { gen_x64_expr(cg, s->u.gui_s.args[a]); e8(cg, 0x50); }
+                emit_x64_gui_call(cg, 9, 4);
+                break;
+            case STMT_WIN_RECT:
+            case STMT_WIN_LINE:
+                for (int a = 0; a < 6; a++) { gen_x64_expr(cg, s->u.gui_s.args[a]); e8(cg, 0x50); }
+                emit_x64_gui_call(cg, s->kind == STMT_WIN_RECT ? 10 : 11, 6);
+                break;
+            case STMT_WIN_TEXT: {
+                for (int a = 0; a < 4; a++) { gen_x64_expr(cg, s->u.gui_s.args[a]); e8(cg, 0x50); }
+                gen_x64_expr(cg, s->u.gui_s.args[4]); e8(cg, 0x50);
+                uint32_t ln = new_lbl(cg), ld = new_lbl(cg);
+                e8(cg, 0x48); e8(cg, 0x85); e8(cg, 0xC0); emit_jcc(cg, CC_E, ln);
+                e8(cg, 0x48); e8(cg, 0x8B); e8(cg, 0x40); e8(cg, 0xF8);
+                emit_jmp(cg, ld);
+                bind_lbl(cg, ln);
+                e8(cg, 0x31); e8(cg, 0xC0);
+                bind_lbl(cg, ld);
+                e8(cg, 0x50);
+                emit_x64_gui_call(cg, 12, 6);
+                break;
+            }
             case STMT_EXPR:
                 gen_x64_expr(cg, s->u.expr_s.expr);
                 break;
@@ -1092,7 +1180,7 @@ bool zax_codegen_x86_64(ZaxArena *arena, const ZaxProgram *prog,
         cg.ret_label = new_lbl(&cg);
         cg.loop_depth = 0;
 
-        if (is_main) cg.next_rbp_off -= 24; /* r12, r13, r14 */
+        if (is_main) cg.next_rbp_off -= 32; /* r12, r13, r14, r15 */
 
         for (uint32_t p = 0; p < f->arity; p++) {
             get_or_add_loc(&cg, f->params[p].name, f->params[p].len);
@@ -1109,10 +1197,17 @@ bool zax_codegen_x86_64(ZaxArena *arena, const ZaxProgram *prog,
         e8(&cg, 0x48); e8(&cg, 0x81); e8(&cg, 0xEC); e32(&cg, (uint32_t)frame_bytes);
 
         if (is_main) {
-            /* save r12, r13, r14 at -8, -16, -24 */
+            /* save r12, r13, r14, r15 at -8, -16, -24, -32 */
             e8(&cg, 0x4C); e8(&cg, 0x89); e8(&cg, 0x65); e8(&cg, (uint8_t)-8);
             e8(&cg, 0x4C); e8(&cg, 0x89); e8(&cg, 0x6D); e8(&cg, (uint8_t)-16);
             e8(&cg, 0x4C); e8(&cg, 0x89); e8(&cg, 0x75); e8(&cg, (uint8_t)-24);
+            e8(&cg, 0x4C); e8(&cg, 0x89); e8(&cg, 0x7D); e8(&cg, (uint8_t)-32);
+            e8(&cg, 0x45); e8(&cg, 0x31); e8(&cg, 0xFF); /* xor r15d, r15d */
+            e8(&cg, 0x48); e8(&cg, 0x81); e8(&cg, 0xFF); e32(&cg, 0x10000); /* cmp rdi, 0x10000 */
+            uint32_t lnovt = new_lbl(&cg);
+            emit_jcc(&cg, CC_LE, lnovt);
+            e8(&cg, 0x49); e8(&cg, 0x89); e8(&cg, 0xFF); /* mov r15, rdi */
+            bind_lbl(&cg, lnovt);
             e8(&cg, 0x45); e8(&cg, 0x31); e8(&cg, 0xE4); /* xor r12d, r12d */
             e8(&cg, 0x45); e8(&cg, 0x31); e8(&cg, 0xED); /* xor r13d, r13d */
             e8(&cg, 0x45); e8(&cg, 0x31); e8(&cg, 0xF6); /* xor r14d, r14d */
@@ -1130,7 +1225,7 @@ bool zax_codegen_x86_64(ZaxArena *arena, const ZaxProgram *prog,
         }
 
         for (uint32_t p = 0; p < f->arity && p < 6; p++) {
-            int32_t base = is_main ? -24 : 0;
+            int32_t base = is_main ? -32 : 0;
             int32_t poff = base - (int32_t)((p + 1) * 8);
             /* mov [rbp + poff], arg_reg */
             static const uint8_t reg_op[6][2] = {
@@ -1149,6 +1244,7 @@ bool zax_codegen_x86_64(ZaxArena *arena, const ZaxProgram *prog,
             e8(&cg, 0x4C); e8(&cg, 0x8B); e8(&cg, 0x65); e8(&cg, (uint8_t)-8);
             e8(&cg, 0x4C); e8(&cg, 0x8B); e8(&cg, 0x6D); e8(&cg, (uint8_t)-16);
             e8(&cg, 0x4C); e8(&cg, 0x8B); e8(&cg, 0x75); e8(&cg, (uint8_t)-24);
+            e8(&cg, 0x4C); e8(&cg, 0x8B); e8(&cg, 0x7D); e8(&cg, (uint8_t)-32);
         }
         /* mov rsp, rbp; pop rbp; ret */
         e8(&cg, 0x48); e8(&cg, 0x89); e8(&cg, 0xEC);

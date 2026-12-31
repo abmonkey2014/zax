@@ -93,6 +93,17 @@ static void heal_expr(ZaxArena *arena, ZaxProgram *prog, VarScope *scope,
         case EXPR_STRLIT:
         case EXPR_READ_I:
         case EXPR_READ_C:
+        case EXPR_WIN_POLL:
+            break;
+        case EXPR_WIN_OPEN:
+        case EXPR_WIN_KEY:
+        case EXPR_WIN_MX:
+        case EXPR_WIN_MY:
+        case EXPR_WIN_MB:
+            heal_expr(arena, prog, scope, e->u.gui.args[0], log);
+            break;
+        case EXPR_WIN_CREATE:
+            for (int a = 0; a < 3; a++) heal_expr(arena, prog, scope, e->u.gui.args[a], log);
             break;
         case EXPR_VAR: {
             if (!scope_has(scope, e->u.var.name, e->u.var.len)) {
@@ -273,6 +284,24 @@ static void heal_block(ZaxArena *arena, ZaxProgram *prog, VarScope *scope,
                 heal_expr(arena, prog, scope, s->u.store.idx, log);
                 heal_expr(arena, prog, scope, s->u.store.val, log);
                 break;
+            case STMT_WIN_CLOSE:
+            case STMT_WIN_FLIP:
+                heal_expr(arena, prog, scope, s->u.gui_s.args[0], log);
+                break;
+            case STMT_WIN_CLS:
+                heal_expr(arena, prog, scope, s->u.gui_s.args[0], log);
+                heal_expr(arena, prog, scope, s->u.gui_s.args[1], log);
+                break;
+            case STMT_WIN_PIX:
+                for (int a = 0; a < 4; a++) heal_expr(arena, prog, scope, s->u.gui_s.args[a], log);
+                break;
+            case STMT_WIN_TEXT:
+                for (int a = 0; a < 5; a++) heal_expr(arena, prog, scope, s->u.gui_s.args[a], log);
+                break;
+            case STMT_WIN_RECT:
+            case STMT_WIN_LINE:
+                for (int a = 0; a < 6; a++) heal_expr(arena, prog, scope, s->u.gui_s.args[a], log);
+                break;
             case STMT_EXPR:
                 heal_expr(arena, prog, scope, s->u.expr_s.expr, log);
                 break;
@@ -406,6 +435,18 @@ static void emit_expr(StrBuf *sb, const ZaxExpr *e) {
         case EXPR_INT: sb_printf(sb, "%lld", (long long)e->u.ival); break;
         case EXPR_ERR: sb_append(sb, "E", 1); break;
         case EXPR_CLK: sb_append(sb, "Clk", 3); break;
+        case EXPR_WIN_POLL: sb_append(sb, "Wpoll", 5); break;
+        case EXPR_WIN_OPEN: sb_append(sb, "Wopen ", 6); emit_expr(sb, e->u.gui.args[0]); break;
+        case EXPR_WIN_KEY:  sb_append(sb, "Wkey ", 5);  emit_expr(sb, e->u.gui.args[0]); break;
+        case EXPR_WIN_MX:   sb_append(sb, "Wmx ", 4);   emit_expr(sb, e->u.gui.args[0]); break;
+        case EXPR_WIN_MY:   sb_append(sb, "Wmy ", 4);   emit_expr(sb, e->u.gui.args[0]); break;
+        case EXPR_WIN_MB:   sb_append(sb, "Wmb ", 4);   emit_expr(sb, e->u.gui.args[0]); break;
+        case EXPR_WIN_CREATE:
+            sb_append(sb, "Win ", 4);
+            emit_expr(sb, e->u.gui.args[0]); sb_append(sb, " ", 1);
+            emit_expr(sb, e->u.gui.args[1]); sb_append(sb, " ", 1);
+            emit_expr(sb, e->u.gui.args[2]);
+            break;
         case EXPR_RND: sb_append(sb, "Rnd", 3); break;
         case EXPR_STRLIT:
             sb_append(sb, "Sl \"", 4);
@@ -565,6 +606,29 @@ static void emit_block(StrBuf *sb, const ZaxStmtBlock *blk, int indent) {
                 emit_expr(sb, s->u.store.ptr); sb_append(sb, " ", 1);
                 emit_expr(sb, s->u.store.idx); sb_append(sb, " ", 1);
                 emit_expr(sb, s->u.store.val);
+                break;
+            case STMT_WIN_CLOSE: sb_append(sb, "Wclose ", 7); emit_expr(sb, s->u.gui_s.args[0]); break;
+            case STMT_WIN_FLIP:  sb_append(sb, "Wflip ", 6);  emit_expr(sb, s->u.gui_s.args[0]); break;
+            case STMT_WIN_CLS:
+                sb_append(sb, "Wcls ", 5);
+                emit_expr(sb, s->u.gui_s.args[0]); sb_append(sb, " ", 1);
+                emit_expr(sb, s->u.gui_s.args[1]);
+                break;
+            case STMT_WIN_PIX:
+                sb_append(sb, "Wpix", 4);
+                for (int a = 0; a < 4; a++) { sb_append(sb, " ", 1); emit_expr(sb, s->u.gui_s.args[a]); }
+                break;
+            case STMT_WIN_TEXT:
+                sb_append(sb, "Wtext", 5);
+                for (int a = 0; a < 5; a++) { sb_append(sb, " ", 1); emit_expr(sb, s->u.gui_s.args[a]); }
+                break;
+            case STMT_WIN_RECT:
+                sb_append(sb, "Wrect", 5);
+                for (int a = 0; a < 6; a++) { sb_append(sb, " ", 1); emit_expr(sb, s->u.gui_s.args[a]); }
+                break;
+            case STMT_WIN_LINE:
+                sb_append(sb, "Wline", 5);
+                for (int a = 0; a < 6; a++) { sb_append(sb, " ", 1); emit_expr(sb, s->u.gui_s.args[a]); }
                 break;
             case STMT_FOR:
                 sb_append(sb, "F ", 2);

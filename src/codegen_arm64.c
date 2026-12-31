@@ -116,6 +116,7 @@ static void add_patch(CG *cg, Patch p) {
 #define X19 19 /* Heal Frame Pointer (HFP) */
 #define X20 20 /* Current fault code (E) */
 #define X21 21 /* Globals Pointer (GP) */
+#define X22 22 /* GUI VTable Pointer (VT) */
 #define X29 29 /* FP */
 #define X30 30 /* LR */
 #define SP  31
@@ -483,6 +484,19 @@ static int find_func_index(const ZaxProgram *prog, const char *name, uint32_t le
     return -1;
 }
 
+static void emit_gui_call(CG *cg, int slot, int nargs) {
+    uint32_t l_no = new_label(cg), l_done = new_label(cg);
+    emit_cbz(cg, X22, l_no);
+    for (int i = nargs - 1; i >= 0; i--) emit_pop(cg, (uint8_t)i);
+    emit32(cg, 0xF94002C9u | ((uint32_t)slot << 10)); /* LDR X9, [X22, #slot*8] */
+    emit32(cg, 0xD63F0120u); /* BLR X9 */
+    emit_b(cg, l_done);
+    bind_label(cg, l_no);
+    for (int i = nargs - 1; i >= 0; i--) emit_pop(cg, (uint8_t)i);
+    emit_mov_imm64(cg, X0, 0);
+    bind_label(cg, l_done);
+}
+
 static void gen_expr(CG *cg, const ZaxExpr *e) {
     switch (e->kind) {
         case EXPR_INT:
@@ -771,6 +785,39 @@ static void gen_expr(CG *cg, const ZaxExpr *e) {
             emit_bl_offset(cg, cg->helper_trap);
             emit_mov_imm64(cg, X0, 0);
             bind_label(cg, l_done);
+            break;
+        }
+        case EXPR_WIN_POLL:
+            emit_gui_call(cg, 2, 0);
+            break;
+        case EXPR_WIN_OPEN:
+        case EXPR_WIN_KEY:
+        case EXPR_WIN_MX:
+        case EXPR_WIN_MY:
+        case EXPR_WIN_MB: {
+            gen_expr(cg, e->u.gui.args[0]);
+            emit_push(cg, X0);
+            int slot = (e->kind == EXPR_WIN_OPEN) ? 3
+                     : (e->kind == EXPR_WIN_KEY)  ? 4
+                     : (e->kind == EXPR_WIN_MX)   ? 5
+                     : (e->kind == EXPR_WIN_MY)   ? 6 : 7;
+            emit_gui_call(cg, slot, 1);
+            break;
+        }
+        case EXPR_WIN_CREATE: {
+            gen_expr(cg, e->u.gui.args[0]); emit_push(cg, X0); /* w */
+            gen_expr(cg, e->u.gui.args[1]); emit_push(cg, X0); /* h */
+            gen_expr(cg, e->u.gui.args[2]); /* title_buf */
+            emit_push(cg, X0);
+            uint32_t l_null = new_label(cg), l_len_ok = new_label(cg);
+            emit_cbz(cg, X0, l_null);
+            emit32(cg, 0xF85F8000u); /* LDUR X0, [X0, #-8] */
+            emit_b(cg, l_len_ok);
+            bind_label(cg, l_null);
+            emit_mov_imm64(cg, X0, 0);
+            bind_label(cg, l_len_ok);
+            emit_push(cg, X0);
+            emit_gui_call(cg, 0, 4);
             break;
         }
         case EXPR_CALL: {
@@ -1125,6 +1172,41 @@ static void gen_block(CG *cg, const ZaxStmtBlock *blk, int32_t *heal_off_cursor,
                 bind_label(cg, l_done);
                 break;
             }
+            case STMT_WIN_CLOSE:
+            case STMT_WIN_FLIP:
+                gen_expr(cg, s->u.gui_s.args[0]);
+                emit_push(cg, X0);
+                emit_gui_call(cg, s->kind == STMT_WIN_CLOSE ? 1 : 13, 1);
+                break;
+            case STMT_WIN_CLS:
+                gen_expr(cg, s->u.gui_s.args[0]); emit_push(cg, X0);
+                gen_expr(cg, s->u.gui_s.args[1]); emit_push(cg, X0);
+                emit_gui_call(cg, 8, 2);
+                break;
+            case STMT_WIN_PIX:
+                for (int a = 0; a < 4; a++) { gen_expr(cg, s->u.gui_s.args[a]); emit_push(cg, X0); }
+                emit_gui_call(cg, 9, 4);
+                break;
+            case STMT_WIN_RECT:
+            case STMT_WIN_LINE:
+                for (int a = 0; a < 6; a++) { gen_expr(cg, s->u.gui_s.args[a]); emit_push(cg, X0); }
+                emit_gui_call(cg, s->kind == STMT_WIN_RECT ? 10 : 11, 6);
+                break;
+            case STMT_WIN_TEXT: {
+                for (int a = 0; a < 4; a++) { gen_expr(cg, s->u.gui_s.args[a]); emit_push(cg, X0); }
+                gen_expr(cg, s->u.gui_s.args[4]); /* str_buf */
+                emit_push(cg, X0);
+                uint32_t l_null = new_label(cg), l_len_ok = new_label(cg);
+                emit_cbz(cg, X0, l_null);
+                emit32(cg, 0xF85F8000u);
+                emit_b(cg, l_len_ok);
+                bind_label(cg, l_null);
+                emit_mov_imm64(cg, X0, 0);
+                bind_label(cg, l_len_ok);
+                emit_push(cg, X0);
+                emit_gui_call(cg, 12, 6);
+                break;
+            }
             case STMT_EXPR:
                 gen_expr(cg, s->u.expr_s.expr);
                 break;
@@ -1158,7 +1240,7 @@ bool zax_codegen_arm64(ZaxArena *arena, const ZaxProgram *prog,
         cg.loop_depth = 0;
 
         if (is_main) {
-            cg.next_fp_off -= 24; /* X19, X20, X21 */
+            cg.next_fp_off -= 32; /* X19, X20, X21, X22 */
         }
 
         for (uint32_t p = 0; p < f->arity; p++) {
@@ -1185,6 +1267,17 @@ bool zax_codegen_arm64(ZaxArena *arena, const ZaxProgram *prog,
             emit_store_fp(&cg, X19, -8);
             emit_store_fp(&cg, X20, -16);
             emit_store_fp(&cg, X21, -24);
+            emit_store_fp(&cg, X22, -32);
+            /* X22 = (X0 > 0x10000) ? X0 : 0 (JIT passes ZaxGuiVTable* in X0) */
+            emit_mov_imm64(&cg, X9, 0x10000);
+            emit32(&cg, 0xEB09001Fu); /* CMP X0, X9 */
+            uint32_t l_has_vt = new_label(&cg), l_vt_done = new_label(&cg);
+            emit_bcond(&cg, COND_GT, l_has_vt);
+            emit_mov_imm64(&cg, X22, 0);
+            emit_b(&cg, l_vt_done);
+            bind_label(&cg, l_has_vt);
+            emit_mov_reg(&cg, X22, X0);
+            bind_label(&cg, l_vt_done);
             emit_mov_imm64(&cg, X19, 0);
             emit_mov_imm64(&cg, X20, 0);
             emit_mov_imm64(&cg, X21, 0);
@@ -1203,7 +1296,7 @@ bool zax_codegen_arm64(ZaxArena *arena, const ZaxProgram *prog,
         }
 
         for (uint32_t p = 0; p < f->arity && p < 8; p++) {
-            int32_t base = is_main ? -24 : 0;
+            int32_t base = is_main ? -32 : 0;
             int32_t poff = base - (int32_t)((p + 1) * 8);
             emit_store_fp(&cg, (uint8_t)p, poff);
         }
@@ -1217,6 +1310,7 @@ bool zax_codegen_arm64(ZaxArena *arena, const ZaxProgram *prog,
             emit_load_fp(&cg, X19, -8);
             emit_load_fp(&cg, X20, -16);
             emit_load_fp(&cg, X21, -24);
+            emit_load_fp(&cg, X22, -32);
         }
         emit32(&cg, 0x910003BFu);
         emit32(&cg, 0xA8C17BFDu);
